@@ -507,6 +507,43 @@ internal static class PenScenes
         Click(pen, left.At.X, left.At.Y, 1 / 2.6);
         add("Two lanes one way, each carried on as a road of its own: a fork with no light", pen, 110, 45, 0, 0, 2.6);
 
+        // Simple building: the grid always on, roads along it or at 45 degrees, quarter-turn curves.
+        const double sq = RoadPen.SimpleGridFeet / 3.28084;
+        Func<string, RoadPen> simple = kind => new RoadPen { Map = new EditableMap(), Type = RoadType.ById(kind), Limited = true };
+        pen = simple("s2");
+        Click(pen, -6 * sq, -2 * sq, 1 / 1.6);
+        add("Simple building: pointed off the grid's lines, the road is laid in two pieces with a corner", pen, 5 * sq + 3, 3 * sq - 2, 0, 0, 1.6);
+
+        pen = simple("s2");
+        Click(pen, -6 * sq, -2 * sq, 1 / 1.6);
+        Click(pen, 0, -2 * sq, 1 / 1.6);
+        pen.Shape = RoadPen.Curve;
+        add("Simple building: a curve is a quarter turn, as wide as it is pulled out", pen, 4 * sq + 2, 2 * sq + 3, 0, 0, 1.6);
+
+        pen = simple("a1x2");
+        Click(pen, -9 * sq, 0, 1 / 1.6);
+        Click(pen, -3 * sq, 0, 1 / 1.6);
+        pen.Cancel();
+        pen.Type = RoadType.ById("a1");
+        {
+            List<EditableMap.LaneEnd> ends = pen.Map.LaneEnds().FindAll(e => e.Leaving && e.Node.X > -4 * sq);
+            Click(pen, ends[0].At.X, ends[0].At.Y, 1 / 1.6);
+            Click(pen, 0, 3 * sq, 1 / 1.6);
+            Click(pen, 4 * sq, 3 * sq, 1 / 1.6);
+            pen.Cancel();
+            Click(pen, ends[1].At.X, ends[1].At.Y, 1 / 1.6);
+            Click(pen, 0, -3 * sq, 1 / 1.6);
+        }
+        add("Simple building: two lanes split, each carried off on the diagonal", pen, 4 * sq + 1, -3 * sq - 2, 0, 0, 1.6);
+
+        pen = simple("s2");
+        Click(pen, -8 * sq, 0, 1 / 1.6);
+        Click(pen, 8 * sq, 0, 1 / 1.6);
+        pen.Cancel();
+        pen.Level = 1;
+        Click(pen, 0, -8 * sq, 1 / 1.6);
+        add("Simple building: a bridge across a street, kept to the grid", pen, 3, 8 * sq, 0, 0, 1.6);
+
         // Two lanes split apart and brought back together, lane for lane.
         Func<int, RoadPen> rejoin = steps =>
         {

@@ -2303,7 +2303,7 @@ namespace Traffic.Sim
         }
 
         /// <summary>Roads may join as a merge when they meet at less than this angle; steeper and they make an intersection.</summary>
-        public const double MergeAngle = 40 * Math.PI / 180;
+        public const double MergeAngle = 50 * Math.PI / 180;
         /// <summary>The slight angle a ramp keeps to the road where it meets it.</summary>
         private const double RampTilt = 0.14;
 
@@ -3370,11 +3370,17 @@ namespace Traffic.Sim
                 tie(narrow, narrowTie);
                 return;
             }
-            // Twice over, since moving the point turns the wider road a little, and with it the way "beside it" lies.
-            for (int pass = 0; pass < 2; pass++)
+            // Where the wider road's far end is its own, with nothing else there, the whole road moves over by the same
+            // amount and stays parallel to the way it was drawn: on a grid it then lies half a lane off the grid's line all
+            // along, which is where a road in line with one lane of another belongs. Otherwise only this end moves, twice
+            // over, since moving the point turns the road a little, and with it the way "beside it" lies.
+            int far = wider.A == node ? wider.B : wider.A;
+            bool free = far != node && RoadsAt(far).Count == 1;
+            for (int pass = 0; pass < (free ? 1 : 2); pass++)
             {
                 Vec off = SplitAt(node).Branches[0].Off;
                 Shift(node, new Vec(at.X - off.X, at.Y - off.Y));
+                if (free) Shift(far, new Vec(Nodes[far].X - off.X, Nodes[far].Y - off.Y));
             }
         }
 

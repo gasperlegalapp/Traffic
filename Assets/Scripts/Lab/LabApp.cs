@@ -133,7 +133,8 @@ namespace Traffic.Lab
         /// The hand that draws. It holds the map being built and everything about the road
         /// that is half drawn, and keeps the picture of what the next click would do.
         /// </summary>
-        private readonly RoadPen pen = new RoadPen();
+        // Building is kept simple for now: a grid of 50 ft squares, roads along it or at 45 degrees, quarter-turn curves.
+        private readonly RoadPen pen = new RoadPen { Limited = true };
         private EditableMap drawing
         {
             get { return pen.Map; }

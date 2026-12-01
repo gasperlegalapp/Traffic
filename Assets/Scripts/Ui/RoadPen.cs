@@ -138,6 +138,7 @@ namespace Traffic.Ui
             set
             {
                 gridFeet = Math.Max(value, 0);
+                if (limited && gridFeet == 0) gridFeet = SimpleGridFeet;
                 grid = gridFeet / Feet;
                 stamp++;
             }
@@ -145,6 +146,31 @@ namespace Traffic.Ui
 
         /// <summary>Whether there is a grid.</summary>
         public bool SnapGrid => grid > 0;
+
+        private bool limited;
+
+        /// <summary>
+        /// Building kept simple, which is how the game is played for now: the grid is always
+        /// on, straight roads run only along it or at 45 degrees to it, and a curve is a quarter
+        /// turn. A road pointed anywhere else is laid as two straight pieces with a corner
+        /// between, so every point of the grid can still be reached. The player asked for this
+        /// after free drawing kept producing joins nobody had foreseen ("limited building
+        /// freedom... straight lines, curves, just basic stuff"), to be loosened again once it
+        /// all works. With it off the pen draws at any angle, as it did before.
+        /// </summary>
+        public bool Limited
+        {
+            get { return limited; }
+            set
+            {
+                limited = value;
+                if (limited && gridFeet == 0) Grid = SimpleGridFeet;
+                stamp++;
+            }
+        }
+
+        /// <summary>The grid simple building starts with: a square of 50 ft, which a road of up to four lanes fits inside.</summary>
+        public const int SimpleGridFeet = 50;
 
         /// <summary>What the next click would do, as a picture to lay on the ground.</summary>
         public readonly Ghost Ghost = new Ghost();
@@ -573,6 +599,7 @@ namespace Traffic.Ui
                 // Nothing to carry on from: this click points the road.
                 if (Dist(end, start) < 3) return false;
                 aim = Math.Atan2(end.Y - start.Y, end.X - start.X);
+                if (limited) aim = Math.Round(aim / (Math.PI / 4)) * (Math.PI / 4);
                 hasAim = true;
                 return false;
             }
@@ -588,9 +615,7 @@ namespace Traffic.Ui
             Vec[] built;
             List<Vec> meets;
             // Built on from a lane, or ended on one lane's ring: the road starts or ends where that lane is.
-            int tieFrom, tieTo;
-            Ties(end, out tieFrom, out tieTo);
-            refused = map.TryAdd(start, end, type, true, curved ? via : (Vec?)null, Over(end, curved, via), out built, out meets, tieFrom, tieTo);
+            refused = AddRoute(end, curved, via, true, out built, out meets);
             if (refused != null) return false;
             laneStart = false;
             fromLane = -1;
@@ -629,9 +654,93 @@ namespace Traffic.Ui
             if (behind) return TooSharp;
             Vec[] line;
             List<Vec> meets;
+            return AddRoute(end, curved, via, false, out line, out meets);
+        }
+
+        /// <summary>
+        /// The points the road in hand runs through from its start to a point: just the two,
+        /// or, in simple building, with a corner between them where the point does not lie
+        /// along the grid or at 45 degrees from the start. Then it runs one way along the grid
+        /// and the rest of the way on the diagonal, setting off whichever of the two ways is
+        /// nearer to the way the road was already heading.
+        /// </summary>
+        private List<Vec> Route(Vec end, bool curved)
+        {
+            var route = new List<Vec> { start, end };
+            if (!limited || curved || shape != Straight || level != 0) return route;
+            double dx = end.X - start.X, dy = end.Y - start.Y, ax = Math.Abs(dx), ay = Math.Abs(dy);
+            double diagonal = Math.Min(ax, ay), along = Math.Abs(ax - ay);
+            if (diagonal < 0.5 || along < 0.5) return route;
+            // Too short a piece either way is not worth a corner: the road runs straight there, a little out of true.
+            if (diagonal * Math.Sqrt(2) < EditableMap.MinPiece || along < EditableMap.MinPiece) return route;
+            var axis = ax > ay ? new Vec(Math.Sign(dx), 0) : new Vec(0, Math.Sign(dy));
+            var slant = new Vec(Math.Sign(dx), Math.Sign(dy));
+            var axisFirst = new Vec(start.X + axis.X * along, start.Y + axis.Y * along);
+            var slantFirst = new Vec(start.X + slant.X * diagonal, start.Y + slant.Y * diagonal);
+            bool straightOn = true;
+            if (hasFlow)
+            {
+                double toAxis = Math.Cos(Math.Atan2(axis.Y, axis.X) - flow), toSlant = Math.Cos(Math.Atan2(slant.Y, slant.X) - flow);
+                straightOn = toAxis >= toSlant - 1e-9;
+            }
+            route.Insert(1, straightOn ? axisFirst : slantFirst);
+            return route;
+        }
+
+        /// <summary>
+        /// Lay the road in hand from its start to a point, along its route, or only find out
+        /// whether it could be laid. Null if so, with the line it follows and the places it
+        /// meets other roads; otherwise the reason. Nothing is built unless every piece can be.
+        /// </summary>
+        private string AddRoute(Vec end, bool curved, Vec via, bool commit, out Vec[] line, out List<Vec> meets)
+        {
             int tieFrom, tieTo;
             Ties(end, out tieFrom, out tieTo);
-            return map.TryAdd(start, end, type, false, curved ? via : (Vec?)null, Over(end, curved, via), out line, out meets, tieFrom, tieTo);
+            List<Vec> route = Route(end, curved);
+            if (route.Count == 2) return map.TryAdd(start, end, type, commit, curved ? via : (Vec?)null, Over(end, curved, via), out line, out meets, tieFrom, tieTo);
+            EditableMap work = map.Clone();
+            var all = new List<Vec>();
+            meets = new List<Vec>();
+            line = null;
+            Vec from = start;
+            for (int i = 0; i + 1 < route.Count; i++)
+            {
+                Vec[] part;
+                List<Vec> partMeets;
+                bool last = i + 2 == route.Count;
+                string problem = work.TryAdd(from, route[i + 1], type, true, null, work.LevelOver(from, route[i + 1], type, null, level), out part, out partMeets, i == 0 ? tieFrom : -1, last ? tieTo : -1);
+                if (problem != null)
+                {
+                    meets = null;
+                    return problem;
+                }
+                for (int k = all.Count == 0 ? 0 : 1; k < part.Length; k++) all.Add(part[k]);
+                meets.AddRange(partMeets);
+                from = part[part.Length - 1];
+            }
+            line = all.ToArray();
+            if (commit)
+            {
+                map.Nodes = work.Nodes;
+                map.Segments = work.Segments;
+            }
+            return null;
+        }
+
+        /// <summary>What the road in hand would cost to a point, and how long it would be, along its route.</summary>
+        private double RouteCost(Vec end, bool curved, Vec via, out double length)
+        {
+            List<Vec> route = Route(end, curved);
+            if (route.Count == 2) return EditableMap.CostOf(start, end, type, curved ? via : (Vec?)null, out length, Over(end, curved, via));
+            double cost = 0;
+            length = 0;
+            for (int i = 0; i + 1 < route.Count; i++)
+            {
+                double part;
+                cost += EditableMap.CostOf(route[i], route[i + 1], type, null, out part, map.LevelOver(route[i], route[i + 1], type, null, level));
+                length += part;
+            }
+            return cost;
         }
 
         /// <summary>
@@ -652,6 +761,9 @@ namespace Traffic.Ui
                 behind = !swept && Behind(heading, end);
                 return swept;
             }
+            // In simple building a straight road is straight: one that leaves a lane, or joins one, does so at 45 degrees,
+            // and the map makes the exit or the merge of it.
+            if (limited) return false;
             double along = Math.Atan2(end.Y - start.Y, end.X - start.X);
             if (laneStart && Math.Cos(along - laneFlow) > 0.3)
             {
@@ -1180,6 +1292,17 @@ namespace Traffic.Ui
                 if (grid > 0 && map.NearestSegment(OnGrid(p), 2, out there) >= 0) return there;
                 return on;
             }
+            if (limited && hasStart)
+            {
+                double way;
+                if (shape == Curve && Heading(out way)) return QuarterTurn(p, way);
+                // A bridge or a tunnel is one straight piece, so it keeps to the eight ways from where it starts.
+                if (shape == Straight && level != 0) return AlongAWay(p);
+                // Squares are counted from where the road starts, which keeps it parallel to the grid even when
+                // that start is half a lane off it (a road built on from one lane of another).
+                var counted = new Vec(start.X + Math.Round((p.X - start.X) / grid) * grid, start.Y + Math.Round((p.Y - start.Y) / grid) * grid);
+                return ToEdge(counted);
+            }
             p = OnGrid(p);
             // With a grid on, the grid has the last word: lining up with other roads would take the point off it.
             if (grid > 0) return p;
@@ -1209,6 +1332,40 @@ namespace Traffic.Ui
             // Keep the length the pointer asked for, so the end stays under it as nearly as it can.
             double along = dx * Math.Cos(heading) + dy * Math.Sin(heading);
             return new Vec(start.X + Math.Cos(heading) * along, start.Y + Math.Sin(heading) * along);
+        }
+
+        /// <summary>The spot nearest a point that lies along the grid or at 45 degrees from the start, a whole number of squares out.</summary>
+        private Vec AlongAWay(Vec p)
+        {
+            double dx = p.X - start.X, dy = p.Y - start.Y;
+            double way = Math.Round(Math.Atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+            bool slant = Math.Abs(Math.Abs(Math.Cos(way)) - Math.Abs(Math.Sin(way))) < 0.1;
+            double step = slant ? grid * Math.Sqrt(2) : grid;
+            double along = Math.Max(Math.Round((dx * Math.Cos(way) + dy * Math.Sin(way)) / step), 1) * step;
+            return new Vec(start.X + Math.Cos(way) * along, start.Y + Math.Sin(way) * along);
+        }
+
+        /// <summary>
+        /// Where a curve from the start ends, in simple building: a quarter turn to the left or
+        /// the right, as wide as the pointer asks in whole squares and no tighter than the road
+        /// allows; or, pointed nearly straight ahead, straight on.
+        /// </summary>
+        private Vec QuarterTurn(Vec p, double way)
+        {
+            double fx = Math.Cos(way), fy = Math.Sin(way), dx = p.X - start.X, dy = p.Y - start.Y;
+            double ahead = dx * fx + dy * fy, aside = -dx * fy + dy * fx;
+            bool slant = Math.Abs(Math.Abs(fx) - Math.Abs(fy)) < 0.1;
+            // On the slant a quarter turn ends on the grid when its radius is a whole number of half diagonals.
+            double step = slant ? grid / Math.Sqrt(2) : grid;
+            if (Math.Abs(aside) < grid * 0.5 && ahead > 0)
+            {
+                double on = Math.Max(Math.Round(ahead / (slant ? grid * Math.Sqrt(2) : grid)), 1) * (slant ? grid * Math.Sqrt(2) : grid);
+                return new Vec(start.X + fx * on, start.Y + fy * on);
+            }
+            double least = Math.Ceiling(type.MinRadius / step) * step;
+            double radius = Math.Max(Math.Round((Math.Max(ahead, 0) + Math.Abs(aside)) / 2 / step) * step, least);
+            double turn = aside >= 0 ? 1 : -1;
+            return new Vec(start.X + fx * radius - fy * radius * turn, start.Y + fy * radius + fx * radius * turn);
         }
 
         // ---------------------------------------------------------------- the picture
@@ -1664,7 +1821,8 @@ namespace Traffic.Ui
             int level = Over(end, curved, via);
             int tieFrom, tieTo;
             Ties(end, out tieFrom, out tieTo);
-            string problem = behind ? TooSharp : Checked(end, () => map.TryAdd(start, end, type, false, curved ? via : (Vec?)null, level, out checkedLine, out checkedMeets, tieFrom, tieTo));
+            List<Vec> route = Route(end, curved);
+            string problem = behind ? TooSharp : Checked(end, () => AddRoute(end, curved, via, false, out checkedLine, out checkedMeets));
             bool good = problem == null;
 
             if (shape == Curve && reach > 1)
@@ -1683,13 +1841,13 @@ namespace Traffic.Ui
             if (reach > 1 && !behind)
             {
                 double length;
-                double cost = EditableMap.CostOf(start, end, type, curved ? via : (Vec?)null, out length, level);
+                double cost = RouteCost(end, curved, via, out length);
                 int steps = curved ? (int)Geo.Clamp(length / 3, 16, 120) : 1;
-                Vec[] path = EditableMap.Trace(start, end, curved, via, steps);
+                Vec[] path = route.Count > 2 ? route.ToArray() : EditableMap.Trace(start, end, curved, via, steps);
                 bool laid = good && checkedLine != null && checkedLine.Length >= 2;
                 // A curve is drawn as pointed out, which is finer than the map's own tracing of it, unless it has been pulled aside.
                 // (One built on from a lane starts beside the point, where the lane is: the map's line shows that.)
-                bool asPointed = !laid || (curved && tieFrom < 0 && tieTo < 0 && Aside(path, checkedMeets) < 0.5);
+                bool asPointed = !laid || (curved && tieFrom < 0 && tieTo < 0 && route.Count == 2 && Aside(path, checkedMeets) < 0.5);
                 Ghost.Road(asPointed ? path : checkedLine, type.Width, type.OneWay, good);
                 if (laid)
                 {

@@ -99,6 +99,8 @@ namespace Traffic.Ui
         public static readonly string[] MiddleNames = { "Painted line", "Turning lane", "Grass", "Trees" };
         /// <summary>Snapping: pull new roads into line with the roads they start from.</summary>
         public bool SnapAngles;
+        /// <summary>Building is kept simple (RoadPen.Limited): the grid cannot be switched off, and there is no angle snapping to choose.</summary>
+        public bool Limited;
         /// <summary>The grid new points are kept to, by the spacing of its lines in feet (one of RoadPen.GridFeet); 0 for none.</summary>
         public int Grid;
         /// <summary>Which of HeightLevels is chosen.</summary>
@@ -196,7 +198,7 @@ namespace Traffic.Ui
                 int roadColumns = 0;
                 foreach (KeyValuePair<string, List<int>> g in groups) roadColumns += (g.Value.Count + 1) / 2;
                 double fixedW = 14 + shapeColumns * high + (shapeColumns - 1) * Gap + 14 + groups.Count * between + (roadColumns - groups.Count) * Gap
-                    + between + 4 * high + 3 * Gap + between + high + between + 3 * high + 2 * Gap;
+                    + between + 4 * high + 3 * Gap + (Limited ? 0 : between + high) + between + 3 * high + 2 * Gap;
                 if (roadColumns > 0) tile = Math.Max(56, Math.Min(84, Math.Floor((w - 16 - fixedW) / roadColumns)));
                 trayW = 14 + shapeColumns * high + (shapeColumns - 1) * Gap + 14;
                 foreach (KeyValuePair<string, List<int>> g in groups)
@@ -204,7 +206,7 @@ namespace Traffic.Ui
                     int columns = (g.Value.Count + 1) / 2;
                     trayW += between + columns * tile + (columns - 1) * Gap;
                 }
-                trayW += between + 4 * high + 3 * Gap + between + high + between + 3 * high + 2 * Gap;
+                trayW += between + 4 * high + 3 * Gap + (Limited ? 0 : between + high) + between + 3 * high + 2 * Gap;
                 trayH = 12 + 14 + 6 + high * 2 + Gap + 10 + 16 + 10;
                 trayX = Math.Round((w - trayW) / 2);
                 trayY = barY - 10 - trayH;
@@ -252,12 +254,22 @@ namespace Traffic.Ui
                     Items.Add(new DockItem { Kind = DockKind.Height, Index = i, X = tx + column * (high + Gap), Y = ty + row * (high + Gap), W = high, H = high });
                 }
                 tx += 4 * high + 3 * Gap + between;
-                headings.Add(new KeyValuePair<string, double>("SNAP", tx));
-                Items.Add(new DockItem { Kind = DockKind.Snap, Index = 0, X = tx, Y = ty, W = high, H = high });
-                // The grids: none, then finer along the top and blocks underneath.
-                tx += high + between;
-                headings.Add(new KeyValuePair<string, double>("GRID, FT", tx));
-                for (int i = 0; i < RoadPen.GridFeet.Length; i++) Items.Add(new DockItem { Kind = DockKind.Grid, Index = i, X = tx + (i % 3) * (high + Gap), Y = ty + (i / 3) * (high + Gap), W = high, H = high });
+                // In simple building roads always keep to the grid and to its eight ways, so there is nothing to switch on or off.
+                if (!Limited)
+                {
+                    headings.Add(new KeyValuePair<string, double>("SNAP", tx));
+                    Items.Add(new DockItem { Kind = DockKind.Snap, Index = 0, X = tx, Y = ty, W = high, H = high });
+                    tx += high + between;
+                }
+                // The grids: none (unless building is kept simple), then finer along the top and blocks underneath.
+                headings.Add(new KeyValuePair<string, double>(Limited ? "SQUARES, FT" : "GRID, FT", tx));
+                int place = 0;
+                for (int i = 0; i < RoadPen.GridFeet.Length; i++)
+                {
+                    if (Limited && RoadPen.GridFeet[i] == 0) continue;
+                    Items.Add(new DockItem { Kind = DockKind.Grid, Index = i, X = tx + (place % 3) * (high + Gap), Y = ty + (place / 3) * (high + Gap), W = high, H = high });
+                    place++;
+                }
                 Top = list ? listY : trayY;
             }
             else if (note)

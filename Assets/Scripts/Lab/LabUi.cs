@@ -135,6 +135,7 @@ namespace Traffic.Lab
             dock.CanRedo = redo.Count > 0;
             dock.Tool = pen.Tool;
             dock.SnapAngles = pen.SnapAngles;
+            dock.Limited = pen.Limited;
             dock.Grid = pen.Grid;
             dock.Shape = pen.Shape;
             if (dock.Roads.Length == 0) dock.Roads = RoadTiles();
@@ -983,7 +984,13 @@ namespace Traffic.Lab
                         else if (e.keyCode == KeyCode.K) SetNight(!night);
                         else if (e.keyCode == KeyCode.R) pen.Tool = RoadPen.Replace;
                         else if (e.keyCode == KeyCode.B) pen.Tool = RoadPen.Bulldoze;
-                        else if (e.keyCode == KeyCode.G) pen.Grid = RoadPen.GridFeet[(System.Array.IndexOf(RoadPen.GridFeet, pen.Grid) + 1) % RoadPen.GridFeet.Length];
+                        else if (e.keyCode == KeyCode.G)
+                        {
+                            // Through the grids in turn; simple building has no "off" to stop at.
+                            int next = (System.Array.IndexOf(RoadPen.GridFeet, pen.Grid) + 1) % RoadPen.GridFeet.Length;
+                            if (pen.Limited && RoadPen.GridFeet[next] == 0) next = (next + 1) % RoadPen.GridFeet.Length;
+                            pen.Grid = RoadPen.GridFeet[next];
+                        }
                     }
                     else if (e.keyCode == KeyCode.Space) paused = !paused;
                     else if (e.keyCode == KeyCode.K) SetNight(!night);
