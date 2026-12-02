@@ -272,10 +272,9 @@ internal sealed class PenScene
             svg.Append("<rect x='" + N(w / 2 + (m.X - zs * 0.46 - Center.X) * Zoom) + "' y='" + N(h / 2 - (m.Y + zs * 0.46 - Center.Y) * Zoom) + "' width='" + N(zs * 0.92 * Zoom) + "' height='" + N(zs * 0.92 * Zoom)
                 + "' fill='" + zoneFill[(int)sq.Kind] + "' fill-opacity='" + (sq.Built ? "0.28" : "0.5") + "'/>");
         }
-        double[] fill = { 0, 0.6, 0.8, 0.8 };
         foreach (Lot lot in lots)
         {
-            double side = lot.Size * zs * (lot.Size == 3 && lot.Kind != ZoneKind.Industrial ? 0.52 : fill[(int)lot.Kind]);
+            double side = lot.Size * zs * EditableMap.LotFill[(int)lot.Kind, lot.Size];
             svg.Append("<rect x='" + N(w / 2 + (lot.Middle.X - side / 2 - Center.X) * Zoom) + "' y='" + N(h / 2 - (lot.Middle.Y + side / 2 - Center.Y) * Zoom) + "' width='" + N(side * Zoom) + "' height='" + N(side * Zoom)
                 + "' fill='" + (lot.Kind == ZoneKind.Residential ? "#f4efe6" : lot.Kind == ZoneKind.Commercial ? "#dfe6ee" : "#c9cdd2") + "' stroke='#2a2f35' stroke-width='1'/>");
             var front = new Vec(lot.Middle.X + Math.Cos(lot.Facing) * side / 2, lot.Middle.Y + Math.Sin(lot.Facing) * side / 2);

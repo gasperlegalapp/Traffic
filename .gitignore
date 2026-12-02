@@ -18,3 +18,6 @@ obj/
 !Tools/LabCompile/LabCompile.csproj
 !Tools/UiPreview/UiPreview.csproj
 .vs/
+
+# Python
+__pycache__/

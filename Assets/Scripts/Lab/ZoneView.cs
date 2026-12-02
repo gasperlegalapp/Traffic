@@ -9,10 +9,13 @@ namespace Traffic.Lab
     /// Draws the zones: the squares the player has painted, tinted in the zone's color (red for
     /// residential, blue for commercial, yellow for industrial, as they chose), a patch of
     /// ground under each lot, and one building standing on every lot.
-    /// The buildings are Kenney's City Kit models, baked into the art file by
-    /// Tools/BakeArt/bake.py: named for their zone and how many squares their lot is across, each
-    /// one unit across its footprint with its front toward +x. A lot picks one by its own number,
-    /// so the same lot always has the same building. If the art file is missing, plain blocks
+    /// The buildings are Kenney's City Kit models, and others made in code to stand beside them
+    /// (Tools/BakeArt/made.py: row houses, towers of homes, gas stations, restaurants, offices,
+    /// workshops, factories), all baked into the art file by Tools/BakeArt/bake.py: named for their
+    /// zone and how many squares their lot is across, with the front toward +x. A kit building is
+    /// one unit across its footprint and is given EditableMap.LotFill of its lot; one made in code
+    /// can be wider, up to the whole lot. A lot picks one by its own number, so the same lot
+    /// always has the same building. If the art file is missing, plain blocks
     /// stand in. None of this has been seen in Unity by its author: sizes and tints are first guesses.
     /// </summary>
     public sealed class ZoneView
@@ -20,8 +23,6 @@ namespace Traffic.Lab
         /// <summary>The zones' colors, by ZoneKind.</summary>
         public static readonly int[] ZoneColors = { 0xe7edf0, 0xe0483f, 0x3f7fe0, 0xf2c230 };
         private static readonly string[] Prefix = { "", "res/", "com/", "ind/" };
-        /// <summary>How much of its lot a building's footprint takes up, by zone and by squares across: a house leaves a yard, a shop fills its lot.</summary>
-        private static readonly float[,] Fill = { { 0, 0, 0, 0 }, { 0, 0.6f, 0.62f, 0.5f }, { 0, 0.78f, 0.8f, 0.52f }, { 0, 0.78f, 0.8f, 0.8f } };
 
         private readonly GameObject builtTint;
 
@@ -91,7 +92,7 @@ namespace Traffic.Lab
                     models = ArtKit.Named(key);
                     shelves[key] = models;
                 }
-                float across = lot.Size * side * Fill[(int)lot.Kind, lot.Size];
+                float across = lot.Size * side * (float)EditableMap.LotFill[(int)lot.Kind, lot.Size];
                 GameObject go;
                 if (models.Count > 0)
                 {

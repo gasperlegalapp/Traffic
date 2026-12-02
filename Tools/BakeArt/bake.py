@@ -19,6 +19,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+import made
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CARS = os.path.join(ROOT, "Art", "kenney-car-kit")
 NATURE = os.path.join(ROOT, "Art", "kenney-nature-kit")
@@ -70,8 +72,9 @@ PROPS = [
 # how many squares of the grid its lot is across (1, 2 or 3) and a letter; the game picks among those
 # of a zone and size. Every one is brought to the same size, one unit across the longer side of its
 # footprint, standing on the ground with its middle on the origin and its front toward +x, and the
-# game sizes it to its lot. The kits have no high-rise homes of their own: two of the commercial
-# kit's plain blocks stand in for them until some are made.
+# game sizes it to its lot. The kits have no high-rise homes of their own, so two of the commercial
+# kit's plain blocks stand among the towers that made.py builds. That file has every kind of
+# building the kits lack, made in code and named the same way.
 SUBURBAN = os.path.join(ROOT, "Art", "kenney-city-kit-suburban")
 COMMERCIAL = os.path.join(ROOT, "Art", "kenney-city-kit-commercial")
 INDUSTRIAL = os.path.join(ROOT, "Art", "kenney-city-kit-industrial")
@@ -310,7 +313,7 @@ SAMPLE_PAINT = [(242, 95, 92), (78, 168, 222), (255, 224, 102), (233, 236, 239),
 SAMPLE_LEAF = [(98, 158, 82), (78, 138, 74), (214, 138, 62), (224, 178, 74), (64, 116, 76), (196, 98, 52)]
 
 
-def draw(model, number, px, view):
+def draw(model, number, px, view, cull=True):
     """Draw one model with a simple renderer: flat light from above and to one side."""
     v = np.array([x[:3] for x in model.verts])
     n = np.array([x[3:6] for x in model.verts])
@@ -325,8 +328,9 @@ def draw(model, number, px, view):
         right, upv = np.array([1.0, 0, 0]), np.array([0, np.sin(tilt), np.cos(tilt)])
         depth = np.array([0, np.cos(tilt), -np.sin(tilt)])
     else:
-        # From a front corner and above, the way the kit's own pictures show them.
-        turn, tilt = np.radians(215), np.radians(32)
+        # From a corner and above, the way the kit's own pictures show them: a vehicle from behind
+        # and to one side, a building from in front ("front") or from behind ("back").
+        turn, tilt = np.radians({"front": 145, "back": 325}.get(view, 215)), np.radians(32)
         right = np.array([np.cos(turn), 0, np.sin(turn)])
         ahead = np.array([-np.sin(turn), 0, np.cos(turn)])
         upv = np.array([0, np.cos(tilt), 0]) + ahead * np.sin(tilt)
@@ -344,6 +348,10 @@ def draw(model, number, px, view):
     zbuf = np.full((px, px), -1e9)
     tris = np.array(model.paint + model.rest).reshape(-1, 3)
     for a, b, c in tris:
+        # As Unity draws them: a face is only seen from the side its corners go round clockwise, so one
+        # that was put in facing the wrong way shows here as a hole.
+        if cull and np.dot(np.cross(v[b] - v[a], v[c] - v[a]), depth) <= 0:
+            continue
         x0, x1 = int(max(0, np.floor(min(X[a], X[b], X[c])))), int(min(px - 1, np.ceil(max(X[a], X[b], X[c]))))
         y0, y1 = int(max(0, np.floor(min(Y[a], Y[b], Y[c])))), int(min(px - 1, np.ceil(max(Y[a], Y[b], Y[c]))))
         if x1 < x0 or y1 < y0:
@@ -370,8 +378,10 @@ def preview(models, path):
     cells = []
     for i, m in enumerate(models):
         cells.append(draw(m, i, px, "top"))
-        if m.name.startswith(("car", "truck", "res", "com", "ind")):
+        if m.name.startswith(("car", "truck")):
             cells.append(draw(m, i, px, "corner"))
+        elif m.name.startswith(("res", "com", "ind")):
+            cells.append(draw(m, i, px, "front"))
     rows = (len(cells) + per_row - 1) // per_row
     sheet = np.zeros((rows * px, per_row * px, 3), np.uint8)
     for i, cell in enumerate(cells):
@@ -381,6 +391,7 @@ def preview(models, path):
 
 def main():
     models = [bake_vehicle(*v) for v in VEHICLES] + [bake_prop(*p) for p in PROPS] + [bake_building(*b) for b in BUILDINGS]
+    models += made.build(Model, palette_index)
     write(models)
     print("%d models, %d palette colors, %d bytes" % (len(models), len(palette), os.path.getsize(OUT)))
     for m in models:

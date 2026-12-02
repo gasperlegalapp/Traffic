@@ -51,6 +51,12 @@ namespace Traffic.Sim
         public const double ZoneSquare = 50 / 3.28084;
         /// <summary>How many squares from a road a lot can still be served.</summary>
         public const int ZoneReach = 3;
+        /// <summary>
+        /// How much of its lot a building one unit across is given, by ZoneKind and by squares across: a house
+        /// leaves a yard, a shop fills its lot. The kits' buildings are all one unit across; those made in code
+        /// (Tools/BakeArt/made.py, which copies this table) can be wider, to take in a forecourt or a parking lot.
+        /// </summary>
+        public static readonly double[,] LotFill = { { 0, 0, 0, 0 }, { 0, 0.6, 0.62, 0.5 }, { 0, 0.78, 0.8, 0.52 }, { 0, 0.78, 0.8, 0.8 } };
         /// <summary>The most squares a side that can be painted at one go.</summary>
         public const int ZoneMost = 200;
 
