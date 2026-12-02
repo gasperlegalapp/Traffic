@@ -260,6 +260,9 @@ namespace Traffic.Sim
         public List<Strip> Medians = new List<Strip>();
         /// <summary>Lakes and rivers, each as the corners of its shape. Roads cross them only on bridges or in tunnels.</summary>
         public List<Vec[]> Waters = new List<Vec[]>();
+        /// <summary>The lots the zoned ground makes, each with one building, and every zoned square that shows. Filled in by whoever built the world from a drawing (EditableMap.Lots).</summary>
+        public List<Lot> Lots = new List<Lot>();
+        public List<ZonedSquare> ZonedSquares = new List<ZonedSquare>();
         public List<StopLine> StopLines = new List<StopLine>();
         public List<ArrowMark> Arrows = new List<ArrowMark>();
         /// <summary>Roads that come in from the edge of the map, where new vehicles arrive.</summary>

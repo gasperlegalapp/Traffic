@@ -294,6 +294,30 @@ namespace Traffic.Ui
             Stroke(new[] { new Vec(at.X, at.Y - arm), new Vec(at.X, at.Y + arm) }, thick, ink);
         }
 
+        /// <summary>What each zone is painted in: residential red, commercial blue, industrial yellow, as the player chose. The first is for taking zoning away.</summary>
+        public static readonly uint[] ZoneInk = { 0xFFE7EDF0, 0xFFE0483F, 0xFF3F7FE0, 0xFFF2C230 };
+
+        /// <summary>
+        /// A patch of squares about to be zoned: filled in the zone's color, with a firm edge and
+        /// a faint line between every square, so it reads as so many squares and not one field.
+        /// </summary>
+        public void Squares(Vec low, Vec high, double square, int zone)
+        {
+            uint ink = ZoneInk[Math.Max(0, Math.Min(zone, ZoneInk.Length - 1))];
+            uint fill = (ink & 0x00FFFFFF) | (zone == 0 ? 0x40000000u : 0x73000000u), line = (ink & 0x00FFFFFF) | 0x8C000000u;
+            Vec a = low, b = new Vec(high.X, low.Y), c = high, d = new Vec(low.X, high.Y);
+            Triangle(a, b, c, fill);
+            Triangle(a, c, d, fill);
+            double thin = AtLeast(0.18, 1), firm = AtLeast(0.5, 2.2);
+            int across = (int)Math.Round((high.X - low.X) / square), up = (int)Math.Round((high.Y - low.Y) / square);
+            if (across <= 60 && up <= 60 && square > Pixel * 5)
+            {
+                for (int i = 1; i < across; i++) Stroke(new[] { new Vec(low.X + i * square, low.Y), new Vec(low.X + i * square, high.Y) }, thin, line);
+                for (int j = 1; j < up; j++) Stroke(new[] { new Vec(low.X, low.Y + j * square), new Vec(high.X, low.Y + j * square) }, thin, line);
+            }
+            Stroke(new[] { a, b, c, d, a }, firm, ink);
+        }
+
         /// <summary>The mark on a lane that a road can be brought in to: a broken blue ring.</summary>
         public void Socket(Vec at, bool hot)
         {

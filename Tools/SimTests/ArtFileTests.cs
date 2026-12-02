@@ -106,5 +106,38 @@ namespace Traffic.Tests
             Assert.That(front, Is.GreaterThan(0), "no headlights found");
             Assert.That(back, Is.EqualTo(0), "headlights at the back");
         }
+
+        [Test]
+        public void EveryZoneHasBuildingsOfEverySize()
+        {
+            ArtFile file = Load();
+            foreach (string zone in new[] { "res", "com", "ind" })
+            {
+                foreach (int size in new[] { 1, 2, 3 })
+                {
+                    var some = file.Models.FindAll(m => m.Name.StartsWith(zone + "/" + size + "/"));
+                    Assert.GreaterOrEqual(some.Count, 2, zone + " lots " + size + " squares across");
+                    foreach (ArtModel m in some)
+                    {
+                        // One unit across the longer side of its footprint, so the game can size it to its lot; standing on the ground, middle on the origin.
+                        Assert.AreEqual(1, System.Math.Max(m.SizeX, m.SizeZ), 0.01, m.Name);
+                        float lowest = float.MaxValue, minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+                        for (int i = 0; i < m.Count; i++)
+                        {
+                            lowest = System.Math.Min(lowest, m.Positions[i * 3 + 1]);
+                            minX = System.Math.Min(minX, m.Positions[i * 3]);
+                            maxX = System.Math.Max(maxX, m.Positions[i * 3]);
+                            minZ = System.Math.Min(minZ, m.Positions[i * 3 + 2]);
+                            maxZ = System.Math.Max(maxZ, m.Positions[i * 3 + 2]);
+                        }
+                        Assert.AreEqual(0, lowest, 0.001, m.Name);
+                        Assert.AreEqual(0, minX + maxX, 0.01, m.Name);
+                        Assert.AreEqual(0, minZ + maxZ, 0.01, m.Name);
+                        Assert.Greater(m.Rest.Length, 300, m.Name);
+                        Assert.Less(m.Count, 12000, m.Name + " is light enough to stand on a hundred lots");
+                    }
+                }
+            }
+        }
     }
 }

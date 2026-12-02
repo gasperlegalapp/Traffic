@@ -136,6 +136,7 @@ namespace Traffic.Lab
             dock.Tool = pen.Tool;
             dock.SnapAngles = pen.SnapAngles;
             dock.Limited = pen.Limited;
+            dock.Zoning = (int)pen.Zoning;
             dock.Grid = pen.Grid;
             dock.Shape = pen.Shape;
             if (dock.Roads.Length == 0) dock.Roads = RoadTiles();
@@ -347,6 +348,9 @@ namespace Traffic.Lab
                 case DockKind.Road:
                     roadChoice = item.Index;
                     pen.Type = RoadType.Offered(roadChoice, middleChoice[RoadType.Toolbar[roadChoice].Group]);
+                    break;
+                case DockKind.Zone:
+                    pen.Zoning = (ZoneKind)item.Index;
                     break;
                 case DockKind.Middle:
                     dock.MiddleOpen = dock.MiddleOpen == item.Index ? -1 : item.Index;

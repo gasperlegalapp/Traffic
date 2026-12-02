@@ -17,7 +17,7 @@ namespace Traffic.Ui
         void Text(string text, double x, double y, double w, double h, int size, bool bold, int align, uint color);
     }
 
-    public enum DockKind { None, Tool, Undo, Redo, Clear, Drive, Build, Shape, Road, Height, Snap, Grid, Pause, Step, Rate, Night, Middle, MiddleChoice }
+    public enum DockKind { None, Tool, Undo, Redo, Clear, Drive, Build, Shape, Road, Height, Snap, Grid, Pause, Step, Rate, Night, Middle, MiddleChoice, Zone }
 
     /// <summary>A kind of road on offer in the tray: enough to draw its picture and explain it.</summary>
     public sealed class DockRoad
@@ -84,8 +84,16 @@ namespace Traffic.Ui
         public bool Building, Paused, CanUndo, CanRedo;
         /// <summary>0 draws roads, 1 bulldozes, 2 replaces a road with the kind chosen, 3 moves and bends what is there, 4 adds and removes lanes, 5 sets signs, lights and speed limits.</summary>
         public int Tool;
-        private static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign" };
-        private static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs" };
+        private static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign", "zone" };
+        private static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones" };
+        /// <summary>What the zone tool paints: 1 residential, 2 commercial, 3 industrial, 0 to take zoning away.</summary>
+        public int Zoning = 1;
+        /// <summary>The zone tool's choices in the order its tray shows them, their names and their colors.</summary>
+        private static readonly int[] ZoneOrder = { 1, 2, 3, 0 };
+        private static readonly string[] ZoneTitles = { "Remove", "Residential", "Commercial", "Industrial" };
+        private static readonly uint[] ZoneColors = { 0xFF596670, 0xFFE0483F, 0xFF3F7FE0, 0xFFF2C230 };
+        private bool zoneTray;
+        private double zoneX, zoneY, zoneW, zoneH;
         /// <summary>True after dark: lamps, headlights and signals do the lighting.</summary>
         public bool Night;
         public int Shape, Road, Rate;
@@ -144,6 +152,7 @@ namespace Traffic.Ui
                 Add(DockKind.Tool, 0, Button);
                 Add(DockKind.Tool, 4, Button);
                 Add(DockKind.Tool, 5, Button);
+                Add(DockKind.Tool, 6, Button);
                 Add(DockKind.Tool, 3, Button);
                 Add(DockKind.Tool, 2, Button);
                 Add(DockKind.Tool, 1, Button);
@@ -180,7 +189,22 @@ namespace Traffic.Ui
 
             // The tray of road choices sits above the bar while the road tool is out.
             tray = RoadTool;
-            note = Building && !tray && Hint.Length > 0;
+            zoneTray = Building && Tool == 6;
+            note = Building && !tray && !zoneTray && Hint.Length > 0;
+            if (zoneTray)
+            {
+                // The zone tool's own small tray: the three zones, and taking zoning away.
+                const double tileW = 132, tileH = 44;
+                double tilesW = ZoneOrder.Length * tileW + (ZoneOrder.Length - 1) * Gap;
+                // Wide enough for the line of help under the tiles, too.
+                zoneW = Math.Min(w - 24, Math.Max(14 + tilesW + 14, Hint.Length * 6.5 + 40));
+                zoneH = 12 + 14 + 6 + tileH + 10 + 16 + 10;
+                zoneX = Math.Round((w - zoneW) / 2);
+                zoneY = barY - 10 - zoneH;
+                double tilesX = zoneX + Math.Round((zoneW - tilesW) / 2);
+                for (int i = 0; i < ZoneOrder.Length; i++) Items.Add(new DockItem { Kind = DockKind.Zone, Index = ZoneOrder[i], X = tilesX + i * (tileW + Gap), Y = zoneY + 32, W = tileW, H = tileH });
+                Top = zoneY;
+            }
             headings.Clear();
             if (tray)
             {
@@ -292,6 +316,7 @@ namespace Traffic.Ui
         public bool Contains(double x, double y)
         {
             if (x >= barX && x < barX + barW && y >= barY && y < barY + BarHeight) return true;
+            if (zoneTray && x >= zoneX && x < zoneX + zoneW && y >= zoneY && y < barY) return true;
             if (tray && list && x >= listX && x < listX + listW && y >= listY && y < trayY) return true;
             return tray && x >= trayX && x < trayX + trayW && y >= trayY && y < barY;
         }
@@ -328,6 +353,12 @@ namespace Traffic.Ui
                 Card(s, noteX, noteY, noteW, 34, 17);
                 s.Text(Hint, noteX, noteY, noteW, 34, 12, false, 1, Light);
             }
+            if (zoneTray)
+            {
+                Card(s, zoneX, zoneY, zoneW, zoneH, 20);
+                s.Text("ZONE", zoneX + 14, zoneY + 11, 160, 14, 10, true, 0, Dim);
+                s.Text(Hint, zoneX + 14, zoneY + zoneH - 29, zoneW - 28, 18, 12, false, 1, Dim);
+            }
 
             if (tray && list)
             {
@@ -339,6 +370,17 @@ namespace Traffic.Ui
                 bool hot = item.Kind == over.Kind && item.Index == over.Index && Enabled(item);
                 switch (item.Kind)
                 {
+                    case DockKind.Zone:
+                        {
+                            // A swatch of the zone's color and its name; the one in hand is ringed.
+                            bool on = Zoning == item.Index;
+                            s.Fill(item.X, item.Y, item.W, item.H, 12, on ? 0x33FFFFFFu : hot ? Hover : Lift);
+                            s.Fill(item.X + 9, item.Y + 9, item.H - 18, item.H - 18, 6, ZoneColors[item.Index]);
+                            if (item.Index == 0) s.Icon("trash", item.X + 14, item.Y + 14, item.H - 28, Light);
+                            s.Text(ZoneTitles[item.Index], item.X + item.H, item.Y, item.W - item.H - 6, item.H, 13, true, 0, Light);
+                            if (on) s.Stroke(item.X, item.Y, item.W, item.H, 12, 2.5, Accent);
+                        }
+                        break;
                     case DockKind.Middle:
                         {
                             bool open = MiddleOpen == item.Index;
@@ -569,8 +611,9 @@ namespace Traffic.Ui
             switch (item.Kind)
             {
                 case DockKind.Tool:
-                    title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : "Signs";
-                    body = item.Index == 5 ? "Set the rules of the road. Click a lane, and a card sets what runs the intersection it leads to (a traffic light, stop signs all round, a stop or yield sign on that street only, or nothing) and the speed limit posted on its road.\nThe rules are Ohio's: a stop sign means stop, then give way to anything close enough to be a danger; with no signs, the driver on the left gives way to the one on the right.\nKey T."
+                    title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : item.Index == 6 ? "Zones" : "Signs";
+                    body = item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none."
+                        : item.Index == 5 ? "Set the rules of the road. Click a lane, and a card sets what runs the intersection it leads to (a traffic light, stop signs all round, a stop or yield sign on that street only, or nothing) and the speed limit posted on its road.\nThe rules are Ohio's: a stop sign means stop, then give way to anything close enough to be a danger; with no signs, the driver on the left gives way to the one on the right.\nKey T."
                         : item.Index == 0 ? "Draw roads. Pick a shape and a kind of road, then click on the ground.\nKeys 1, 2 and 3 pick the shape."
                         : item.Index == 1 ? "Click a road to remove it.\nKey B."
                         : item.Index == 2 ? "Pick a kind of road, then click a road to change it to that kind: wider or narrower, faster or slower, one-way or two.\nKey R."
@@ -622,6 +665,13 @@ namespace Traffic.Ui
                 case DockKind.Road:
                     title = Roads[item.Index].Title;
                     body = Roads[item.Index].Body;
+                    break;
+                case DockKind.Zone:
+                    title = item.Index == 0 ? "Remove zoning" : ZoneTitles[item.Index] + " zone";
+                    body = item.Index == 0 ? "Drag over zoned squares to clear them. Their buildings go with the zoning."
+                        : item.Index == 1 ? "Homes: houses with yards, and here and there a bigger house or a block of flats."
+                        : item.Index == 2 ? "Shops and offices, from a corner shop to a tower."
+                        : "Workshops, warehouses and factories.";
                     break;
                 case DockKind.Middle:
                     title = "Between the two directions";

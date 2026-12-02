@@ -309,7 +309,7 @@ namespace Traffic.Sim
     /// or from the middle of one splits it. ToWorld turns the drawing into a network that
     /// traffic can drive on, choosing stop signs or traffic lights from the roads that meet.
     /// </summary>
-    public sealed class EditableMap
+    public sealed partial class EditableMap
     {
         /// <summary>How close a click has to be to an existing point, or to a road, to land on it.</summary>
         public const double SnapNode = 13;
@@ -367,6 +367,8 @@ namespace Traffic.Sim
             copy.Ends = Ends;
             copy.Bound = Bound;
             copy.Waters = Waters;
+            // Shared, not copied: a copy is made to try a road on, many times a second, and trying a road never touches the zones.
+            copy.Zones = Zones;
             foreach (EditSegment s in Segments)
             {
                 var piece = new EditSegment { A = s.A, B = s.B, Type = s.Type, Curved = s.Curved, Mid = s.Mid, Ring = s.Ring, Level = s.Level, Locked = s.Locked, Limit = s.Limit, ControlAtA = s.ControlAtA, ControlAtB = s.ControlAtB, LaneAtA = s.LaneAtA, LaneAtB = s.LaneAtB };
@@ -2431,6 +2433,7 @@ namespace Traffic.Sim
         {
             Segments.RemoveAll(s => !s.Locked);
             DropUnusedNodes();
+            Zones = new Dictionary<long, ZoneKind>();
         }
 
         // ---------------------------------------------------------------- building
@@ -4158,6 +4161,8 @@ namespace Traffic.Sim
                 if (s.LaneAtB != 0) sb.Append(",LB:").Append(s.LaneAtB);
                 sb.Append(';');
             }
+            // The zoned squares come last, and only when there are some: a map with none saves as it always did.
+            if (Zones.Count > 0) sb.Append('|').Append(ZonesText());
             return sb.ToString();
         }
 
@@ -4246,6 +4251,7 @@ namespace Traffic.Sim
                     }
                     map.Segments.Add(s);
                 }
+                if (halves.Length > 2) map.ReadZones(halves[2]);
                 map.ToWorld();
                 return map;
             }

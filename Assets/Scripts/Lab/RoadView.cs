@@ -50,6 +50,13 @@ namespace Traffic.Lab
         private readonly List<SignalView> signals = new List<SignalView>();
         private readonly Transform nodeRing;
         private readonly GameObject rootObject;
+        private readonly ZoneView zones;
+
+        /// <summary>Show the zoning of built-on squares as well as empty ones: on while the zone tool is out.</summary>
+        public bool ShowZoning
+        {
+            set { if (zones != null) zones.ShowAll = value; }
+        }
         // What changes between day and night: the street lamps and the light they throw, and the signs, which give no light of their own.
         private Material lampLens, lampLight, signWhite, signRed;
         private GameObject lampPools;
@@ -361,6 +368,7 @@ namespace Traffic.Lab
             nodeRing.gameObject.SetActive(false);
 
             AddScenery(world, root);
+            zones = new ZoneView(world, root);
         }
 
         /// <summary>A road this fast (meters per second) has gravel shoulders.</summary>
@@ -727,6 +735,12 @@ namespace Traffic.Lab
                 }
             }
             foreach (Node node in world.Nodes) Block(node.Pos.X, node.Pos.Y, node.Radius + 7);
+            // Nor on ground set aside for building: no tree comes up through a house, or in a lot waiting for one.
+            foreach (ZonedSquare sq in world.ZonedSquares)
+            {
+                Vec middle = EditableMap.SquareMiddle(sq.I, sq.J);
+                Block(middle.X, middle.Y, EditableMap.ZoneSquare / 2 + 1);
+            }
             // Nothing grows in the water, or on the sand beside it.
             foreach (Vec[] water in world.Waters)
             {

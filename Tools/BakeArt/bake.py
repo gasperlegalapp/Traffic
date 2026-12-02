@@ -66,6 +66,34 @@ PROPS = [
     ("rock/boulder", "rock_largeC", 1.1),
 ]
 
+# Buildings, from Kenney's three City Kits. Each is named for the zone it stands in (res, com or ind),
+# how many squares of the grid its lot is across (1, 2 or 3) and a letter; the game picks among those
+# of a zone and size. Every one is brought to the same size, one unit across the longer side of its
+# footprint, standing on the ground with its middle on the origin and its front toward +x, and the
+# game sizes it to its lot. The kits have no high-rise homes of their own: two of the commercial
+# kit's plain blocks stand in for them until some are made.
+SUBURBAN = os.path.join(ROOT, "Art", "kenney-city-kit-suburban")
+COMMERCIAL = os.path.join(ROOT, "Art", "kenney-city-kit-commercial")
+INDUSTRIAL = os.path.join(ROOT, "Art", "kenney-city-kit-industrial")
+
+
+def _lettered(prefix, kit, pattern, letters):
+    return [("%s/%s" % (prefix, chr(ord("a") + i)), kit, pattern % c) for i, c in enumerate(letters)]
+
+
+BUILDINGS = (
+    _lettered("res/1", SUBURBAN, "building-type-%s", "acegijloqh")
+    + _lettered("res/2", SUBURBAN, "building-type-%s", "bdnt")
+    + [("res/3/a", COMMERCIAL, "building-m"), ("res/3/b", COMMERCIAL, "building-l")]
+    + _lettered("com/1", COMMERCIAL, "building-%s", "abcdhfg")
+    + _lettered("com/2", COMMERCIAL, "building-%s", "eki")
+    + [("com/3/a", COMMERCIAL, "building-n")]
+    + [("com/3/%s" % chr(ord("b") + i), COMMERCIAL, "building-skyscraper-%s" % c) for i, c in enumerate("abcde")]
+    + _lettered("ind/1", INDUSTRIAL, "building-%s", "hijkod")
+    + _lettered("ind/2", INDUSTRIAL, "building-%s", "gpsemta")
+    + _lettered("ind/3", INDUSTRIAL, "building-%s", "clqrbf")
+)
+
 # The nature kit's own colors are a stylized teal and orange. These replace them, by material.
 TRUNK = (124, 94, 66)
 NATURE_COLORS = {
@@ -239,6 +267,21 @@ def bake_prop(name, source, height):
     return model
 
 
+def bake_building(name, kit, source):
+    pos, tex, nor, faces, mats = load_obj(os.path.join(kit, source + ".obj"))
+    lo, hi = pos.min(0), pos.max(0)
+    mid = (lo + hi) / 2
+    scale = 1.0 / max(hi[0] - lo[0], hi[2] - lo[2])
+    model = Model(name)
+    for f in faces:
+        # In the kits a building's front is toward -z, with y up. In the game a model faces +x, so source
+        # (x, y, z) becomes game (-z, y, -x): turned half round, then the same swap of axes the vehicles get.
+        pts = [np.array([-(pos[f[k][0]][2] - mid[2]), pos[f[k][0]][1] - lo[1], -(pos[f[k][0]][0] - mid[0])]) * scale for k in (2, 3, 4)]
+        normals = [unit(np.array([-nor[f[k][2]][2], nor[f[k][2]][1], -nor[f[k][2]][0]])) for k in (2, 3, 4)]
+        model.triangle(pts, normals, palette_index(face_color(f, tex, mats)), 255)
+    return model
+
+
 def write(models):
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as out:
@@ -327,7 +370,7 @@ def preview(models, path):
     cells = []
     for i, m in enumerate(models):
         cells.append(draw(m, i, px, "top"))
-        if m.name.startswith(("car", "truck")):
+        if m.name.startswith(("car", "truck", "res", "com", "ind")):
             cells.append(draw(m, i, px, "corner"))
     rows = (len(cells) + per_row - 1) // per_row
     sheet = np.zeros((rows * px, per_row * px, 3), np.uint8)
@@ -337,7 +380,7 @@ def preview(models, path):
 
 
 def main():
-    models = [bake_vehicle(*v) for v in VEHICLES] + [bake_prop(*p) for p in PROPS]
+    models = [bake_vehicle(*v) for v in VEHICLES] + [bake_prop(*p) for p in PROPS] + [bake_building(*b) for b in BUILDINGS]
     write(models)
     print("%d models, %d palette colors, %d bytes" % (len(models), len(palette), os.path.getsize(OUT)))
     for m in models:

@@ -19,7 +19,25 @@ namespace Traffic.Ui
     public sealed class RoadPen
     {
         /// <summary>The tools, numbered as the toolbar numbers them.</summary>
-        public const int Road = 0, Bulldoze = 1, Replace = 2, Move = 3, Lane = 4, Signs = 5;
+        public const int Road = 0, Bulldoze = 1, Replace = 2, Move = 3, Lane = 4, Signs = 5, Zone = 6;
+
+        private ZoneKind zoning = ZoneKind.Residential;
+        private bool zoneDrag;
+        private int zoneI0, zoneJ0, zoneI1, zoneJ1;
+
+        /// <summary>
+        /// What the zone tool paints: residential, commercial or industrial squares, or None to
+        /// take zoning away. The tool works by dragging out a rectangle of squares.
+        /// </summary>
+        public ZoneKind Zoning
+        {
+            get { return zoning; }
+            set
+            {
+                zoning = value;
+                stamp++;
+            }
+        }
         /// <summary>The shapes a road can be drawn in.</summary>
         public const int Straight = 0, Curve = 1, Roundabout = 2;
 
@@ -429,6 +447,7 @@ namespace Traffic.Ui
             hasFlow = false;
             grabNode = grabSegment = -1;
             picked = laneDrag = grabLane = false;
+            zoneDrag = false;
             stroke = null;
             strokeTie = -1;
             pressed = false;
@@ -439,10 +458,10 @@ namespace Traffic.Ui
         public void Back()
         {
             stamp++;
-            if (grabNode >= 0 || grabSegment >= 0 || laneDrag || grabLane)
+            if (grabNode >= 0 || grabSegment >= 0 || laneDrag || grabLane || zoneDrag)
             {
                 grabNode = grabSegment = -1;
-                laneDrag = grabLane = false;
+                laneDrag = grabLane = zoneDrag = false;
                 return;
             }
             if (Picking)
@@ -476,6 +495,8 @@ namespace Traffic.Ui
         {
             get
             {
+                if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away."
+                    : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue.";
                 if (tool == Bulldoze) return "Click a road to remove it.";
                 if (tool == Replace) return "Click a road to change it to the kind chosen.";
                 if (tool == Move) return "Drag a point to move it. Drag the middle of a road to bend it, or pull it back straight.";
@@ -524,8 +545,8 @@ namespace Traffic.Ui
                 return refused == null;
             }
             if (tool == Move) return false;
-            // The lane tool works by presses and drags: see Press and Release.
-            if (Picking) return false;
+            // The lane tool works by presses and drags: see Press and Release. So does the zone tool.
+            if (Picking || tool == Zone) return false;
 
             if (shape == Roundabout)
             {
@@ -1155,6 +1176,18 @@ namespace Traffic.Ui
         /// <summary>The button went down with the move tool out. True if it took hold of a point or a road.</summary>
         public bool Press(Vec p)
         {
+            if (tool == Zone && map != null)
+            {
+                // A press starts a rectangle of squares at the square under the pointer; dragging pulls it out.
+                EditableMap.SquareAt(p, out zoneI0, out zoneJ0);
+                zoneI1 = zoneI0;
+                zoneJ1 = zoneJ0;
+                zoneDrag = true;
+                pointer = p;
+                hasPointer = true;
+                stamp++;
+                return true;
+            }
             if (Picking && map != null)
             {
                 // Every press of the lane tool is taken: let go where it went down it picks a lane, dragged along a road it lays one.
@@ -1181,6 +1214,14 @@ namespace Traffic.Ui
         /// <summary>The pointer moved with the button held.</summary>
         public void Drag(Vec p)
         {
+            if (zoneDrag)
+            {
+                EditableMap.SquareAt(p, out zoneI1, out zoneJ1);
+                pointer = p;
+                hasPointer = true;
+                stamp++;
+                return;
+            }
             if (laneDrag)
             {
                 if (Dist(p, laneFrom) > Math.Max(1.5, Ghost.Pixel * 5)) grabMoved = true;
@@ -1202,6 +1243,11 @@ namespace Traffic.Ui
         {
             refused = null;
             stamp++;
+            if (zoneDrag)
+            {
+                zoneDrag = false;
+                return map.SetZone(zoneI0, zoneJ0, zoneI1, zoneJ1, zoning) > 0;
+            }
             if (laneDrag)
             {
                 laneDrag = false;
@@ -1443,7 +1489,8 @@ namespace Traffic.Ui
                 if (Picking) LanePicture();
                 return;
             }
-            if (tool == Bulldoze || tool == Replace) OverRoad();
+            if (tool == Zone) ZonePicture();
+            else if (tool == Bulldoze || tool == Replace) OverRoad();
             else if (tool == Move) Handles();
             else if (Picking) LanePicture();
             else if (shape == Roundabout) RingPicture();
@@ -1555,6 +1602,32 @@ namespace Traffic.Ui
             // And, before a road is started, a plus each side of the end: carry the road on from here one lane wider.
             if (!hasStart) foreach (PlusEnd plus in PlusEnds()) Ghost.Plus(plus.At, PlusSize, hasPointer && Dist(plus.At, pointer) <= PlusSize * 1.25);
         }
+
+        /// <summary>The squares the zone tool is about to paint: the rectangle being dragged out, or the one square under the pointer.</summary>
+        private void ZonePicture()
+        {
+            int i0, j0, i1, j1;
+            if (zoneDrag)
+            {
+                i0 = Math.Min(zoneI0, zoneI1);
+                i1 = Math.Max(zoneI0, zoneI1);
+                j0 = Math.Min(zoneJ0, zoneJ1);
+                j1 = Math.Max(zoneJ0, zoneJ1);
+            }
+            else
+            {
+                EditableMap.SquareAt(pointer, out i0, out j0);
+                i1 = i0;
+                j1 = j0;
+            }
+            double g = EditableMap.ZoneSquare;
+            Ghost.Squares(new Vec((i0 - 0.5) * g, (j0 - 0.5) * g), new Vec((i1 + 0.5) * g, (j1 + 0.5) * g), g, (int)zoning);
+            if (!zoneDrag) return;
+            int across = i1 - i0 + 1, up = j1 - j0 + 1;
+            Note = across + " by " + up + " squares" + (zoning == ZoneKind.None ? ": zoning removed" : " of " + ZoneNames[(int)zoning]);
+        }
+
+        public static readonly string[] ZoneNames = { "no zone", "residential", "commercial", "industrial" };
 
         /// <summary>The road under the pointer, as the bulldozer or the replace tool would leave it.</summary>
         private void OverRoad()

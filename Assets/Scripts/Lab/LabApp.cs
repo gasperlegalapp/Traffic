@@ -208,7 +208,10 @@ namespace Traffic.Lab
         private void RebuildDrawing(bool keepCars)
         {
             List<Car> before = keepCars && building && Sim != null ? new List<Car>(Sim.Cars) : null;
-            StartWorld(drawing.ToWorld());
+            // The zoned squares and the lots they make go with the world, for drawing: the map alone knows them.
+            World drawn = drawing.ToWorld();
+            drawn.Lots = drawing.Lots(drawn.ZonedSquares);
+            StartWorld(drawn);
             stars = 0;
             resultShown = false;
             if (level != null)
@@ -509,6 +512,7 @@ namespace Traffic.Lab
                 runObject.GetComponent<MeshRenderer>().receiveShadows = false;
             }
             ghostObject.SetActive(building);
+            if (roads != null) roads.ShowZoning = building && pen.Tool == RoadPen.Zone;
             runObject.SetActive(building);
             if (!building)
             {

@@ -146,6 +146,7 @@ internal static class Program
         {
             ("Building, pointing at the wide avenue", d => { d.Building = true; d.Road = 0; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.Road, 3),
             ("Choosing what lies between the two directions of an avenue: the list open, trees chosen, pointing at grass", d => { d.Building = true; d.Road = 7; d.Middle[1] = 3; d.Middle[0] = 1; d.MiddleOpen = 1; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.MiddleChoice, 2),
+            ("The zone tool: its tray, with commercial in hand", d => { d.Building = true; d.Tool = 6; d.Zoning = 2; d.Limited = true; d.CanUndo = true; d.Hint = "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue."; }, DockKind.Zone, 3),
             ("Building on the block grid, pointing at the 250 ft grid", d => { d.Building = true; d.Road = 1; d.Grid = 250; d.SnapAngles = true; d.CanUndo = true; d.Hint = "Click where the road ends. Right-click to stop."; }, DockKind.Grid, 4),
             ("Building a curve on a bridge, pointing at bridge level 2", d => { d.Building = true; d.Shape = 1; d.Road = 5; d.Height = 1; d.CanUndo = true; d.CanRedo = true; d.Hint = "Sweep the road round to where it should end, and click. Right-click to point it again."; }, DockKind.Shape, 1),
             ("Moving, pointing at the move tool", d => { d.Building = true; d.Tool = 3; d.CanUndo = true; d.Hint = "Drag a point to move it. Drag the middle of a road to bend it, or pull it back straight."; }, DockKind.Tool, 3),
@@ -259,6 +260,26 @@ internal sealed class PenScene
             foreach (Vec p in Pen.Map.Trace(road)) pts.Append(at(p) + " ");
             svg.Append("<polyline points='" + pts + "' fill='none' stroke='#3a3c40' stroke-width='" + N(road.Type.Width * Zoom) + "'/>");
             svg.Append("<polyline points='" + pts + "' fill='none' stroke='" + (road.Type.OneWay ? "#f1f1ec" : "#efbd2e") + "' stroke-width='1' stroke-dasharray='" + (road.Type.OneWay ? "6 8" : "none") + "'/>");
+        }
+        // Zoned squares in their colors, and on each lot the footprint of its building with a mark on its front.
+        var zoned = new List<ZonedSquare>();
+        List<Lot> lots = Pen.Map.Lots(zoned);
+        string[] zoneFill = { "#e7edf0", "#e0483f", "#3f7fe0", "#f2c230" };
+        double zs = EditableMap.ZoneSquare;
+        foreach (ZonedSquare sq in zoned)
+        {
+            Vec m = EditableMap.SquareMiddle(sq.I, sq.J);
+            svg.Append("<rect x='" + N(w / 2 + (m.X - zs * 0.46 - Center.X) * Zoom) + "' y='" + N(h / 2 - (m.Y + zs * 0.46 - Center.Y) * Zoom) + "' width='" + N(zs * 0.92 * Zoom) + "' height='" + N(zs * 0.92 * Zoom)
+                + "' fill='" + zoneFill[(int)sq.Kind] + "' fill-opacity='" + (sq.Built ? "0.28" : "0.5") + "'/>");
+        }
+        double[] fill = { 0, 0.6, 0.8, 0.8 };
+        foreach (Lot lot in lots)
+        {
+            double side = lot.Size * zs * (lot.Size == 3 && lot.Kind != ZoneKind.Industrial ? 0.52 : fill[(int)lot.Kind]);
+            svg.Append("<rect x='" + N(w / 2 + (lot.Middle.X - side / 2 - Center.X) * Zoom) + "' y='" + N(h / 2 - (lot.Middle.Y + side / 2 - Center.Y) * Zoom) + "' width='" + N(side * Zoom) + "' height='" + N(side * Zoom)
+                + "' fill='" + (lot.Kind == ZoneKind.Residential ? "#f4efe6" : lot.Kind == ZoneKind.Commercial ? "#dfe6ee" : "#c9cdd2") + "' stroke='#2a2f35' stroke-width='1'/>");
+            var front = new Vec(lot.Middle.X + Math.Cos(lot.Facing) * side / 2, lot.Middle.Y + Math.Sin(lot.Facing) * side / 2);
+            svg.Append("<circle cx='" + N(w / 2 + (front.X - Center.X) * Zoom) + "' cy='" + N(h / 2 - (front.Y - Center.Y) * Zoom) + "' r='2.2' fill='#2a2f35'/>");
         }
         Ghost g = Pen.Ghost;
         // Each triangle in one flat color: where its corners differ (a glow fading out) it takes their average, which is close enough here.
@@ -543,6 +564,24 @@ internal static class PenScenes
         pen.Level = 1;
         Click(pen, 0, -8 * sq, 1 / 1.6);
         add("Simple building: a bridge across a street, kept to the grid", pen, 3, 8 * sq, 0, 0, 1.6);
+
+        // Zones: squares painted beside streets, the lots they make, and the zone tool dragging out more.
+        pen = simple("s2");
+        Click(pen, -14 * sq, 0, 1 / 1.6);
+        Click(pen, 14 * sq, 0, 1 / 1.6);
+        pen.Cancel();
+        Click(pen, 2 * sq, 0, 1 / 1.6);
+        Click(pen, 2 * sq, 9 * sq, 1 / 1.6);
+        pen.Cancel();
+        pen.Map.SetZone(-12, 1, 0, 5, ZoneKind.Residential);
+        pen.Map.SetZone(4, 1, 12, 3, ZoneKind.Commercial);
+        pen.Map.SetZone(-12, -4, 12, -1, ZoneKind.Industrial);
+        pen.Tool = RoadPen.Zone;
+        pen.Zoning = ZoneKind.Commercial;
+        pen.Hover(P(4 * sq, 5 * sq), 1 / 1.6);
+        pen.Press(P(4 * sq, 5 * sq));
+        pen.Drag(P(8 * sq, 7 * sq));
+        add("Zones: homes (red), shops (blue) and industry (yellow) beside two streets, with the zone tool dragging out more shops", pen, 8 * sq, 7 * sq, 0, 2 * sq, 1.6);
 
         // Two lanes split apart and brought back together, lane for lane.
         Func<int, RoadPen> rejoin = steps =>
