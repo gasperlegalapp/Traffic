@@ -1,0 +1,150 @@
+using System.Collections.Generic;
+using Traffic.Art;
+using Traffic.Sim;
+using UnityEngine;
+
+namespace Traffic.Lab
+{
+    /// <summary>
+    /// Draws the zones: the squares the player has painted, tinted in the zone's color (red for
+    /// residential, blue for commercial, yellow for industrial, as they chose), a patch of
+    /// ground under each lot, and one building standing on every lot.
+    /// The buildings are Kenney's City Kit models, and others made in code to stand beside them
+    /// (Tools/BakeArt/made.py: row houses, towers of homes, gas stations, restaurants, offices,
+    /// workshops, factories), all baked into the art file by Tools/BakeArt/bake.py: named for their
+    /// zone and how many squares their lot is across, with the front toward +x. A kit building is
+    /// one unit across its footprint and is given EditableMap.LotFill of its lot; one made in code
+    /// can be wider, up to the whole lot. A lot picks one by its own number, so the same lot
+    /// always has the same building. If the art file is missing, plain blocks
+    /// stand in. None of this has been seen in Unity by its author: sizes and tints are first guesses.
+    /// </summary>
+    public sealed class ZoneView
+    {
+        /// <summary>The zones' colors, by ZoneKind.</summary>
+        public static readonly int[] ZoneColors = { 0xe7edf0, 0xe0483f, 0x3f7fe0, 0xf2c230 };
+        private static readonly string[] Prefix = { "", "res/", "com/", "ind/" };
+
+        private readonly GameObject builtTint;
+
+        /// <summary>
+        /// Whether the squares that have buildings on them show their zone's color too. They do
+        /// while the zone tool is out, so the player can see what is zoned; otherwise only the
+        /// squares still waiting for a road are tinted.
+        /// </summary>
+        public bool ShowAll
+        {
+            set { if (builtTint != null) builtTint.SetActive(value); }
+        }
+
+        public ZoneView(World world, Transform root)
+        {
+            if (world.ZonedSquares.Count == 0) return;
+            float side = (float)EditableMap.ZoneSquare;
+
+            // The tint: a flat patch on every zoned square, strong where nothing is built yet.
+            var waiting = new TintBuilder();
+            var built = new TintBuilder();
+            foreach (ZonedSquare sq in world.ZonedSquares)
+            {
+                Color c = MeshKit.Hex(ZoneColors[(int)sq.Kind]);
+                Vec middle = EditableMap.SquareMiddle(sq.I, sq.J);
+                if (sq.Built) built.Square(middle, side * 0.5f, new Color(c.r, c.g, c.b, 0.3f));
+                else waiting.Square(middle, side * 0.46f, new Color(c.r, c.g, c.b, 0.5f));
+            }
+            if (waiting.Count > 0) MeshKit.Spawn("Zoned squares", waiting.Build(), MeshKit.Shade, root, false).GetComponent<MeshRenderer>().receiveShadows = false;
+            if (built.Count > 0)
+            {
+                builtTint = MeshKit.Spawn("Zoned squares, built on", built.Build(), MeshKit.Shade, root, false);
+                builtTint.GetComponent<MeshRenderer>().receiveShadows = false;
+                builtTint.SetActive(false);
+            }
+
+            // The ground of each lot: a lawn for a home, pavement for a shop or a works.
+            var lawns = new SurfaceBuilder(6);
+            var yards = new SurfaceBuilder(6);
+            foreach (Lot lot in world.Lots)
+            {
+                double half = lot.Size * EditableMap.ZoneSquare / 2 - 0.9;
+                var ring = new List<Vec>
+                {
+                    new Vec(lot.Middle.X - half, lot.Middle.Y - half), new Vec(lot.Middle.X + half, lot.Middle.Y - half),
+                    new Vec(lot.Middle.X + half, lot.Middle.Y + half), new Vec(lot.Middle.X - half, lot.Middle.Y + half), new Vec(lot.Middle.X - half, lot.Middle.Y - half),
+                };
+                (lot.Kind == ZoneKind.Residential ? lawns : yards).Fan(lot.Middle, ring, 0.035f);
+            }
+            if (world.Lots.Count > 0)
+            {
+                MeshKit.Spawn("Lawns", lawns.Build(), MeshKit.Lit(MeshKit.Hex(0x6fa456), 0.02f), root, false);
+                MeshKit.Spawn("Yards", yards.Build(), MeshKit.Lit(MeshKit.Hex(0x9a9d9f), 0.05f), root, false);
+            }
+
+            // The buildings.
+            var parent = new GameObject("Buildings").transform;
+            parent.SetParent(root, false);
+            var shelves = new Dictionary<string, List<ArtModel>>();
+            Material[] paints = null;
+            foreach (Lot lot in world.Lots)
+            {
+                string key = Prefix[(int)lot.Kind] + lot.Size + "/";
+                List<ArtModel> models;
+                if (!shelves.TryGetValue(key, out models))
+                {
+                    models = ArtKit.Named(key);
+                    shelves[key] = models;
+                }
+                float across = lot.Size * side * (float)EditableMap.LotFill[(int)lot.Kind, lot.Size];
+                GameObject go;
+                if (models.Count > 0)
+                {
+                    ArtModel model = models[lot.Seed % models.Count];
+                    if (paints == null) paints = new[] { ArtKit.Shared, ArtKit.Shared };
+                    go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), ArtKit.Shared, parent);
+                    go.GetComponent<MeshRenderer>().sharedMaterials = paints;
+                    go.transform.localScale = new Vector3(across, across, across);
+                    go.transform.position = MeshKit.ToWorld(lot.Middle.X, lot.Middle.Y, 0.04f);
+                }
+                else
+                {
+                    // No art: a plain block in the zone's color, taller on a bigger lot.
+                    float tall = lot.Size == 1 ? 6 : lot.Size == 2 ? 14 : 36;
+                    go = MeshKit.Spawn("Building", MeshKit.Box(across, tall, across * 0.8f), MeshKit.Lit(Color.Lerp(MeshKit.Hex(ZoneColors[(int)lot.Kind]), Color.white, 0.55f), 0.1f), parent);
+                    go.transform.position = MeshKit.ToWorld(lot.Middle.X, lot.Middle.Y, tall / 2);
+                }
+                go.transform.rotation = MeshKit.Heading(lot.Facing);
+            }
+        }
+
+        /// <summary>Flat squares on the ground, each a color of its own, gathered into one mesh.</summary>
+        private sealed class TintBuilder
+        {
+            private readonly List<Vector3> verts = new List<Vector3>();
+            private readonly List<Color> colors = new List<Color>();
+            private readonly List<int> tris = new List<int>();
+
+            public int Count => verts.Count;
+
+            public void Square(Vec middle, float half, Color color)
+            {
+                int first = verts.Count;
+                verts.Add(MeshKit.ToWorld(middle.X - half, middle.Y - half, 0.06f));
+                verts.Add(MeshKit.ToWorld(middle.X + half, middle.Y - half, 0.06f));
+                verts.Add(MeshKit.ToWorld(middle.X + half, middle.Y + half, 0.06f));
+                verts.Add(MeshKit.ToWorld(middle.X - half, middle.Y + half, 0.06f));
+                for (int i = 0; i < 4; i++) colors.Add(color);
+                tris.Add(first); tris.Add(first + 2); tris.Add(first + 1);
+                tris.Add(first); tris.Add(first + 3); tris.Add(first + 2);
+            }
+
+            public Mesh Build()
+            {
+                var mesh = new Mesh { name = "Zone tint" };
+                if (verts.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+                mesh.SetVertices(verts);
+                mesh.SetColors(colors);
+                mesh.SetTriangles(tris, 0);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+    }
+}
