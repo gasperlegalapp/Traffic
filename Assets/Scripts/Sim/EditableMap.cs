@@ -360,9 +360,17 @@ namespace Traffic.Sim
             return true;
         }
 
+        /// <summary>
+        /// Set while a change is only being tried out to show the player what it would do, as
+        /// the pointer moves: the map is then checked only as far as whether it fits (see
+        /// ToWorld). A change that is really made is checked by building it in full.
+        /// </summary>
+        public bool Sketching;
+
         public EditableMap Clone()
         {
             var copy = new EditableMap();
+            copy.Sketching = Sketching;
             copy.Nodes.AddRange(Nodes);
             copy.Ends = Ends;
             copy.Bound = Bound;
@@ -1684,10 +1692,18 @@ namespace Traffic.Sim
             for (int i = 0; i < existing; i++)
             {
                 EditSegment s = Segments[i];
-                if (stops.Exists(k => k.Node == s.A || k.Node == s.B)) continue;
                 List<Crossing> crossings = Crossings(path, Trace(s));
                 // Touching at a shared end is not a crossing.
                 crossings.RemoveAll(x => ((s.A == a || s.B == a) && Dist(x.At, pa) < SnapNode * 1.5) || ((s.A == b || s.B == b) && Dist(x.At, pb) < SnapNode * 1.5));
+                // Nor is brushing past the end of a road that the new one is going to go through anyway. (A road whose
+                // end the new one passes through was once not looked at any further, and a curve can come back and
+                // cross the same road a second time, further along: the two then lay across each other with no junction.)
+                foreach (Stop passed in stops)
+                {
+                    if (passed.Node != s.A && passed.Node != s.B) continue;
+                    Vec end = Nodes[passed.Node];
+                    crossings.RemoveAll(x => Dist(x.At, end) < SnapNode * 2);
+                }
                 // Cut the far end first, so each cut leaves the near part of the road in place.
                 crossings.Sort((m, n) => n.U.CompareTo(m.U));
                 double upTo = 1;
@@ -1706,7 +1722,10 @@ namespace Traffic.Sim
                     if (Dist(x.At, Nodes[s.A]) < SnapNode) stops.Add(new Stop { T = x.T, Node = s.A });
                     else if (Dist(x.At, Nodes[s.B]) < SnapNode) stops.Add(new Stop { T = x.T, Node = s.B });
                     // Crossing right beside the end of a piece: go through that end instead, a few meters out of line.
-                    else if (Math.Min(fromA, fromB) < Beside(s, beside)) stops.Add(new Stop { T = x.T, Node = fromA <= fromB ? s.A : s.B });
+                    // (Not when that end is where the new road itself starts or stops: a curve can cross a road and
+                    // then come round to that road's end, and the crossing was once passed off as the meeting at the
+                    // end, so that the two roads lay across each other with no junction.)
+                    else if (Math.Min(fromA, fromB) < Beside(s, beside) && (fromA <= fromB ? s.A : s.B) != a && (fromA <= fromB ? s.A : s.B) != b) stops.Add(new Stop { T = x.T, Node = fromA <= fromB ? s.A : s.B });
                     else
                     {
                         stops.Add(new Stop { T = x.T, Node = Split(i, u) });
@@ -2208,6 +2227,25 @@ namespace Traffic.Sim
             // Take away what is inside, and check that what is left outside is long enough to be a road.
             foreach (EditSegment s in Segments) if (s.Locked && Dist(PointAt(s, 0.5), c) < r) return "A road that came with the level is in the way.";
             Segments.RemoveAll(s => Dist(PointAt(s, 0.5), c) < r);
+            // A road that stops on the ring itself, as one drawn along the grid easily does (a road ending two squares
+            // from the middle of a ring two squares across), joins the ring there. It never crossed the ring, so it was
+            // once left lying with its end on it and no way on to it.
+            foreach (EditSegment s in new List<EditSegment>(Segments))
+            {
+                foreach (bool first in new[] { true, false })
+                {
+                    int node = first ? s.A : s.B;
+                    double d = Dist(Nodes[node], c);
+                    if (onRing.Contains(node) || Math.Abs(d - r) >= 4) continue;
+                    if (s.Level != 0) return "A bridge or tunnel is in the way.";
+                    if (s.Locked) return "A road that came with the level is in the way.";
+                    Vec near = PointAt(s, first ? 0.04 : 0.96);
+                    double along = Math.Atan2(near.Y - Nodes[node].Y, near.X - Nodes[node].X), outward = Math.Atan2(Nodes[node].Y - c.Y, Nodes[node].X - c.X);
+                    if (Math.Abs(Math.Cos(along - outward)) < Math.Cos(Math.PI / 2 - MergeAngle)) return "A road meets the ring at too shallow an angle.";
+                    Nodes[node] = new Vec(c.X + (Nodes[node].X - c.X) / d * r, c.Y + (Nodes[node].Y - c.Y) / d * r);
+                    onRing.Add(node);
+                }
+            }
             foreach (EditSegment s in Segments)
             {
                 if ((onRing.Contains(s.A) || onRing.Contains(s.B)) && LengthOf(Trace(s)) < 20) return "That would leave a road too short beside the roundabout.";
@@ -2391,9 +2429,45 @@ namespace Traffic.Sim
             Vec on;
             int seg = NearestSegment(p, SnapRoad * 1.5, out on);
             if (seg < 0 || Segments[seg].Locked) return false;
-            Segments.RemoveAt(seg);
-            DropUnusedNodes();
-            CleanTies();
+            Vec a = Nodes[Segments[seg].A], b = Nodes[Segments[seg].B];
+            Take(seg);
+            // What is left beside it can be a stump: a few meters of road from an intersection to where the road now
+            // stops, too short to be a road at all. It goes with the road that was taken (the game used to be left
+            // with a map it could not build). Anything else that cannot be built is mended the same way.
+            if (!Builds())
+            {
+                // One stump or the other, or both; failing that, whatever piece is in the way.
+                bool done = false;
+                for (int which = 1; which <= 3 && !done; which++)
+                {
+                    EditableMap work = Clone();
+                    bool any = true;
+                    if ((which & 1) != 0) any &= work.TakeStump(a);
+                    if ((which & 2) != 0) any &= work.TakeStump(b);
+                    if (!any || !work.Builds()) continue;
+                    Nodes = work.Nodes;
+                    Segments = work.Segments;
+                    done = true;
+                }
+                if (!done) Mend();
+            }
+            return true;
+        }
+
+        /// <summary>Take out the one piece of road that ends at this point, if there is just one and it did not come with a level.</summary>
+        private bool TakeStump(Vec end)
+        {
+            int node = Nodes.FindIndex(n => Dist(n, end) < 1e-6);
+            if (node < 0) return false;
+            int stump = -1, meeting = 0;
+            for (int i = 0; i < Segments.Count; i++)
+            {
+                if (Segments[i].A != node && Segments[i].B != node) continue;
+                meeting++;
+                stump = i;
+            }
+            if (meeting != 1 || Segments[stump].Locked) return false;
+            Take(stump);
             return true;
         }
 
@@ -2919,7 +2993,7 @@ namespace Traffic.Sim
             }
             try
             {
-                ToWorld();
+                ToWorld(Sketching);
             }
             catch (Exception)
             {
@@ -2937,7 +3011,18 @@ namespace Traffic.Sim
         /// </summary>
         public World ToWorld()
         {
-            var b = new NetworkBuilder();
+            return ToWorld(false);
+        }
+
+        /// <summary>
+        /// The same, or with fits only, no more than the question of whether it can be built:
+        /// the builder stops once it has seen that every junction and every road between two
+        /// junctions has room, which is all that ever stops a map being built and a fraction of
+        /// the work. Nothing is returned then.
+        /// </summary>
+        private World ToWorld(bool fitsOnly)
+        {
+            var b = new NetworkBuilder { FitsOnly = fitsOnly };
             List<Run> runs = Runs();
             // A point between two pieces of one road is not a junction: the network never hears of it.
             var inside = new bool[Nodes.Count];
@@ -3045,6 +3130,7 @@ namespace Traffic.Sim
                 if (type.Planted) b.PlantMiddle();
             }
             World world = b.Build();
+            if (fitsOnly) return null;
             // Keep the surroundings the same size however much has been drawn.
             world.Extent = Math.Max(world.Extent, 400);
             world.Waters.AddRange(Waters);
@@ -4131,9 +4217,17 @@ namespace Traffic.Sim
 
         // ---------------------------------------------------------------- saving
 
-        private static string Num(double v)
+        /// <summary>
+        /// A number written so that it reads back as exactly the same number: short where it is
+        /// a round one, in full where it is not. (Positions were once all written to the nearest
+        /// 10 cm. A map read back was then not quite the map that was saved, and now and then
+        /// one that had only just had room for a junction no longer did: the whole drawing was
+        /// lost on loading, or on undo.)
+        /// </summary>
+        private static string Num(double v, string brief = "F1")
         {
-            return v.ToString("F1", CultureInfo.InvariantCulture);
+            string text = v.ToString(brief, CultureInfo.InvariantCulture);
+            return double.Parse(text, CultureInfo.InvariantCulture) == v ? text : v.ToString("R", CultureInfo.InvariantCulture);
         }
 
         /// <summary>The whole map as one line of text.</summary>
@@ -4151,7 +4245,7 @@ namespace Traffic.Sim
                 if (s.Curved) sb.Append(',').Append(Num(s.Mid.X)).Append(',').Append(Num(s.Mid.Y)).Append(s.Ring ? ",ring" : ",arc");
                 if (s.Level != 0) sb.Append(",L").Append(s.Level);
                 if (s.Locked) sb.Append(",K");
-                foreach (ExtraLane x in s.Extras) sb.Append(",X").Append(x.Forward ? '+' : '-').Append(x.From.ToString("F4", CultureInfo.InvariantCulture)).Append(':').Append(x.To.ToString("F4", CultureInfo.InvariantCulture));
+                foreach (ExtraLane x in s.Extras) sb.Append(",X").Append(x.Forward ? '+' : '-').Append(Num(x.From, "F4")).Append(':').Append(Num(x.To, "F4"));
                 if (s.TurnsAtA != null) sb.Append(",TA:").Append(string.Join(".", s.TurnsAtA));
                 if (s.TurnsAtB != null) sb.Append(",TB:").Append(string.Join(".", s.TurnsAtB));
                 if (s.ControlAtA != 0) sb.Append(",CA:").Append(s.ControlAtA);
@@ -4166,10 +4260,26 @@ namespace Traffic.Sim
             return sb.ToString();
         }
 
-        /// <summary>Read a map written by Serialize. Text that does not parse gives an empty map.</summary>
-        public static EditableMap Parse(string text)
+        /// <summary>
+        /// Read a map written by Serialize. Text that does not parse gives an empty map. Bound is
+        /// the edge the map will be given (it is not saved with it): the roads are checked as
+        /// they will be built, and what an edge makes of a road end is part of that. A map that
+        /// reads but cannot be built loses the roads that are in the way and keeps the rest
+        /// (Mend): a drawing is never thrown away whole for one bad junction.
+        /// </summary>
+        public static EditableMap Parse(string text, double bound = 0)
         {
-            var map = new EditableMap();
+            return Parse(text, new EditableMap { Bound = bound });
+        }
+
+        /// <summary>
+        /// The same, on a map like another: with its edge, the places named along it and its
+        /// water, none of which is saved with the roads.
+        /// </summary>
+        public static EditableMap Parse(string text, EditableMap like)
+        {
+            double bound = like.Bound;
+            var map = new EditableMap { Bound = bound, Ends = like.Ends, Waters = like.Waters };
             if (string.IsNullOrEmpty(text)) return map;
             try
             {
@@ -4252,12 +4362,60 @@ namespace Traffic.Sim
                     map.Segments.Add(s);
                 }
                 if (halves.Length > 2) map.ReadZones(halves[2]);
-                map.ToWorld();
-                return map;
             }
             catch (Exception)
             {
-                return new EditableMap();
+                return new EditableMap { Bound = bound, Ends = like.Ends, Waters = like.Waters };
+            }
+            map.Mend();
+            return map;
+        }
+
+        /// <summary>
+        /// Make sure the map can be built, by taking out roads if it cannot: the piece whose
+        /// going lets the rest be built, looked for from the last one drawn back, and if no one
+        /// piece does it the last one drawn, and so on until what is left can be built.
+        /// Returns how many pieces went; 0 is the usual answer. Roads that came with a level stay.
+        /// </summary>
+        public int Mend()
+        {
+            int gone = 0;
+            while (!Builds())
+            {
+                int pick = -1;
+                for (int i = Segments.Count - 1; i >= 0 && pick < 0; i--)
+                {
+                    if (Segments[i].Locked) continue;
+                    EditableMap work = Clone();
+                    work.Take(i);
+                    if (work.Builds()) pick = i;
+                }
+                if (pick < 0) pick = Segments.FindLastIndex(piece => !piece.Locked);
+                if (pick < 0) break;
+                Take(pick);
+                gone++;
+            }
+            return gone;
+        }
+
+        /// <summary>Take one piece of road out of the map, with the points only it used and whatever was built on from it.</summary>
+        private void Take(int seg)
+        {
+            Segments.RemoveAt(seg);
+            DropUnusedNodes();
+            CleanTies();
+        }
+
+        private bool Builds()
+        {
+            try
+            {
+                ToWorld();
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
     }

@@ -161,14 +161,11 @@ namespace Traffic.Lab
             mapIndex = OwnMap + 1 + index;
             level = Levels.All[index];
             EditableMap fresh = level.Start();
-            drawing = EditableMap.Parse(PlayerPrefs.GetString(SaveKey + ".level." + level.Name, ""));
+            drawing = EditableMap.Parse(PlayerPrefs.GetString(SaveKey + ".level." + level.Name, ""), fresh);
             // What was saved must still hold the level's own roads; if the level has changed since, start it again.
             int own = 0;
             foreach (EditSegment s in drawing.Segments) if (s.Locked) own++;
             if (own < fresh.Segments.Count) drawing = fresh;
-            drawing.Ends = fresh.Ends;
-            drawing.Bound = fresh.Bound;
-            drawing.Waters = fresh.Waters;
             undo.Clear();
             redo.Clear();
             building = true;
@@ -185,12 +182,14 @@ namespace Traffic.Lab
             level = null;
             undo.Clear();
             redo.Clear();
-            drawing = EditableMap.Parse(PlayerPrefs.GetString(SaveKey, ""));
             // The map has an edge: roads run to it bring traffic in, and roads that stop short are dead ends.
-            // It is set out beyond anything drawn before there was one.
+            // It is set out beyond anything drawn before there was one. (The edge is given when the map is read,
+            // because a road end means one thing on the edge and another short of it, and the map is checked as read.)
+            string saved = PlayerPrefs.GetString(SaveKey, "");
+            drawing = EditableMap.Parse(saved, OwnMapHalf);
             double reach = OwnMapHalf;
             foreach (Vec n in drawing.Nodes) reach = System.Math.Max(reach, System.Math.Ceiling(System.Math.Max(System.Math.Abs(n.X), System.Math.Abs(n.Y)) / 100) * 100);
-            drawing.Bound = reach;
+            if (reach > OwnMapHalf) drawing = EditableMap.Parse(saved, reach);
             building = true;
             StopDrawing();
             RebuildDrawing(false);
@@ -209,7 +208,20 @@ namespace Traffic.Lab
         {
             List<Car> before = keepCars && building && Sim != null ? new List<Car>(Sim.Cars) : null;
             // The zoned squares and the lots they make go with the world, for drawing: the map alone knows them.
-            World drawn = drawing.ToWorld();
+            World drawn;
+            try
+            {
+                drawn = drawing.ToWorld();
+            }
+            catch (System.Exception)
+            {
+                // Every change is tried before it is made, so this should not happen. If it does, the game must not
+                // be left with a map it cannot show: take out what is in the way and say so.
+                int gone = drawing.Mend();
+                SaveDrawing();
+                Toast(gone == 1 ? "One piece of road could not be built there and was taken out." : gone + " pieces of road could not be built and were taken out.");
+                drawn = drawing.ToWorld();
+            }
             drawn.Lots = drawing.Lots(drawn.ZonedSquares);
             StartWorld(drawn);
             stars = 0;
@@ -279,11 +291,7 @@ namespace Traffic.Lab
             if (!building || from.Count == 0) return;
             to.Add(drawing.Serialize());
             // The saved copy holds the roads only: the edge of the map and a level's named places carry over.
-            EditableMap earlier = EditableMap.Parse(from[from.Count - 1]);
-            earlier.Ends = drawing.Ends;
-            earlier.Bound = drawing.Bound;
-            earlier.Waters = drawing.Waters;
-            drawing = earlier;
+            drawing = EditableMap.Parse(from[from.Count - 1], drawing);
             from.RemoveAt(from.Count - 1);
             StopDrawing();
             SaveDrawing();

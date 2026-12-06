@@ -261,6 +261,14 @@ namespace Traffic.Sim
             return max;
         }
 
+        /// <summary>
+        /// Stop once it is known that everything has room: every junction clear of the others, and
+        /// every road long enough between its two. That is all that can make Build throw, and a
+        /// fraction of its work, so it is how a change is tried out many times a second as the
+        /// pointer moves. Build then returns nothing.
+        /// </summary>
+        public bool FitsOnly;
+
         public World Build()
         {
             world = new World { LaneWidth = LaneW };
@@ -449,6 +457,7 @@ namespace Traffic.Sim
                 // Resample to about a meter between points.
                 var path = new LanePath(line);
                 if (path.Length < r.Between - 1e-6) throw new InvalidOperationException("Two intersections are too close together for the road between them.");
+                if (FitsOnly) continue;
                 int n = (int)Math.Ceiling(path.Length);
                 var center = new List<Vec>();
                 for (int i = 0; i <= n; i++)
@@ -507,6 +516,7 @@ namespace Traffic.Sim
                     }
                 }
             }
+            if (FitsOnly) return null;
             world.Extent = extent + 30;
 
             foreach (Node node in world.Nodes) BuildNode(node);
@@ -614,12 +624,27 @@ namespace Traffic.Sim
             for (int i = 0; i < count; i++)
             {
                 if (lanes[i].Connectors != null) continue;
-                lanes[i].MergeSide = 1;
+                // Toward a lane that carries on past the place where this one ends. That lane need not be the one right
+                // beside it: where two or three lanes end at the same place (a wide one-way road becoming a narrow one),
+                // the outer ones move over a lane at a time. (The outer lane was once sent to the right whenever the
+                // lane on its left ended where it did, and on the right there was nothing: its cars sat at the end for good.)
+                bool leftBeside = false, rightBeside = false, leftOn = false, rightOn = false;
                 for (int k = 0; k < count; k++)
                 {
-                    bool carriesOn = fromSt[k] <= toSt[i] && toSt[k] > toSt[i];
-                    if (carriesOn && sorted[k].Slot == sorted[i].Slot - 1) lanes[i].MergeSide = -1;
+                    if (k == i || fromSt[k] > toSt[i] || toSt[k] < toSt[i] - 1e-6) continue;
+                    bool carriesOn = toSt[k] > toSt[i] + 1e-6;
+                    if (sorted[k].Slot < sorted[i].Slot)
+                    {
+                        if (sorted[k].Slot == sorted[i].Slot - 1) leftBeside = true;
+                        if (carriesOn) leftOn = true;
+                    }
+                    else if (sorted[k].Slot > sorted[i].Slot)
+                    {
+                        if (sorted[k].Slot == sorted[i].Slot + 1) rightBeside = true;
+                        if (carriesOn) rightOn = true;
+                    }
                 }
+                lanes[i].MergeSide = leftBeside && leftOn ? -1 : rightBeside && rightOn ? 1 : leftBeside && !rightBeside ? -1 : 1;
             }
 
             double h = Math.Atan2(p1.Y - center[n - 1].Y, p1.X - center[n - 1].X);

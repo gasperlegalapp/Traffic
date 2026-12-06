@@ -1462,7 +1462,31 @@ namespace Traffic.Ui
             return checkedProblem;
         }
 
+        /// <summary>
+        /// Work out the ghost. Everything it tries on the map along the way is only tried, so the
+        /// map is told it is being sketched on: it then checks each try only as far as whether
+        /// there is room, not by building the whole network, which on a big map took a tenth of
+        /// a second and more for every move of the pointer.
+        /// </summary>
         private void Build()
+        {
+            if (map == null)
+            {
+                Picture();
+                return;
+            }
+            map.Sketching = true;
+            try
+            {
+                Picture();
+            }
+            finally
+            {
+                map.Sketching = false;
+            }
+        }
+
+        private void Picture()
         {
             builtStamp = stamp;
             builtAt = pointer;

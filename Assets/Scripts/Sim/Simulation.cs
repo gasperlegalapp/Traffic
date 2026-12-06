@@ -457,7 +457,26 @@ namespace Traffic.Sim
                     // A vehicle still halfway out of this lane is in the way too.
                     bool leaving = false;
                     foreach (Car c in Cars) if (c.GhostLane == id && c.S + c.GhostOff - c.Len / 2 < length + 8) leaving = true;
-                    if (leaving || Cars.Count >= MaxCars || (ahead != null && ahead.S - ahead.Len / 2 < length + 8))
+                    // Where the road comes in and bends or meets a junction within a few meters, the mouth is more than
+                    // this lane: whoever has only just left it is in the way too. (A truck was once set down on the
+                    // back of the one before it, time after time, on a road that came in 10 m from a bend.)
+                    double clear = double.MaxValue;
+                    Car beyond = null;
+                    if (ahead == null && lane.Connectors != null && lane.Length < length + 8)
+                    {
+                        foreach (Car c in Cars)
+                        {
+                            Lane at = Lanes[c.Lane];
+                            double gap;
+                            if (at.Kind == LaneKind.Connector && at.From == id) gap = lane.Length + c.S - c.Len / 2;
+                            else if (at.Kind == LaneKind.Road && c.PrevLane >= 0 && Lanes[c.PrevLane].Kind == LaneKind.Connector && Lanes[c.PrevLane].From == id) gap = lane.Length + Lanes[c.PrevLane].Length + c.S - c.Len / 2;
+                            else continue;
+                            if (gap >= clear) continue;
+                            clear = gap;
+                            beyond = c;
+                        }
+                    }
+                    if (leaving || Cars.Count >= MaxCars || (ahead != null && ahead.S - ahead.Len / 2 < length + 8) || clear < length + 8)
                     {
                         nextArrival[id] = Time + 0.5;
                         continue;
@@ -465,11 +484,11 @@ namespace Traffic.Sim
                     double speed = lane.SpeedLimit * 0.9;
                     // On a road that reaches a junction almost at once, come in slowly enough to stop for it.
                     if (lane.Length < 45) speed = Math.Min(speed, Math.Sqrt(2 * 2.0 * Math.Max(lane.Length - length - 3, 1)));
-                    if (ahead != null)
+                    if (ahead != null || beyond != null)
                     {
                         // Come in no faster than can be stopped, gently, in the room there is.
-                        double room = ahead.S - ahead.Len / 2 - length - 1;
-                        speed = Math.Min(speed, ahead.V * 0.8 + Math.Sqrt(2 * 1.5 * Math.Max(room - 6, 0)));
+                        double room = (ahead != null ? ahead.S - ahead.Len / 2 : clear) - length - 1;
+                        speed = Math.Min(speed, (ahead ?? beyond).V * 0.8 + Math.Sqrt(2 * 1.5 * Math.Max(room - 6, 0)));
                     }
                     // Where is this one going? With nowhere it can get to, it does not set out.
                     int dest = -1;
@@ -1572,7 +1591,9 @@ namespace Traffic.Sim
             {
                 Lane t = Lanes[id];
                 Projection pr = t.Path.Project(car.Cx, car.Cy);
-                if (pr.D < World.LaneWidth * 1.4 && pr.S > 2 && pr.S < t.Length - 2)
+                // Not into the very end of a lane, but a lane a few meters long is all end.
+                double edge = Math.Min(2, t.Length * 0.2);
+                if (pr.D < World.LaneWidth * 1.4 && pr.S > edge && pr.S < t.Length - edge)
                 {
                     target = new Target { Lane = t, S = pr.S, D = pr.D };
                     return true;
@@ -1709,7 +1730,10 @@ namespace Traffic.Sim
                 car.Urgency = need != 0 ? urgency : 0;
 
                 if (!blocked && lane.Connectors != null && World.Nodes[lane.Node].Controlled && remaining < NetworkBuilder.SolidLine) continue;
-                if (car.S < 12) continue;
+                // Nobody changes lanes in the first few meters of a road, except out of a lane that ends: such a lane can
+                // be shorter than that (a wide road becoming a narrow one over a short piece), and its cars were stuck in it.
+                bool ending = lane.Connectors == null && !lane.IsExit;
+                if (car.S < (ending ? Math.Min(12, lane.Length * 0.25) : 12)) continue;
                 // Keeping right: is this driver holding up someone who would go faster? A camper never asks.
                 bool free = need == 0 && !blocked, holdingUp = false, waiting = false;
                 if (free && KeepRight && car.Drv.Camp <= 0 && lane.Rights.Count > 0)
@@ -1728,7 +1752,10 @@ namespace Traffic.Sim
                     waiting = heldUp && Time - car.HeldUpSince < PassingPatience;
                 }
                 else car.HeldUpSince = -1;
-                if (lane.IsEntry && car.S < 60) continue; // settle in before changing lanes: traffic is still arriving behind
+                // Settle in before changing lanes: traffic is still arriving behind. But not in a lane that ends: one that
+                // ends within those 60 m (a road that comes in wide and narrows at once) held its cars for good, and the
+                // lane beside it stood still to let them in.
+                if (lane.IsEntry && car.S < 60 && !ending) continue;
                 if (Time < car.LcCooldownUntil && urgency < 0.5) continue;
 
                 bool have = false;

@@ -15,6 +15,7 @@
     <Compile Include="ArtFileTests.cs" />
     <Compile Include="LiveryTests.cs" />
     <Compile Include="RoadPenTests.cs" />
+    <Compile Include="RandomPlayerTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
