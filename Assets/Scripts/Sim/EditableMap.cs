@@ -2811,7 +2811,12 @@ namespace Traffic.Sim
         }
 
         /// <summary>What a change is refused with when it would put two junctions too close together for the network to build.</summary>
-        public const string NoRoom = "Not enough room there: the junctions would be too close together.";
+        /// <summary>
+        /// Said when a road would leave two intersections closer than the builder can make them. On the grid that
+        /// is nearer than three 50 ft squares, whatever the two kinds of road, so the message gives the distance:
+        /// "the junctions would be too close together" told the player nothing they could act on.
+        /// </summary>
+        public const string NoRoom = "Not enough room there: intersections need to be about 150 ft apart.";
         /// <summary>What a change is refused with when it would leave a corner with no room to be rounded off.</summary>
         public const string TooSharpCorner = "Too sharp a corner for this kind of road. Make the turn gentler, or leave more room either side of it.";
         /// <summary>The same, when the corner was there already and it is something new beside it that takes its room.</summary>

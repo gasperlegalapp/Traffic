@@ -16,6 +16,8 @@
     <Compile Include="LiveryTests.cs" />
     <Compile Include="RoadPenTests.cs" />
     <Compile Include="RandomPlayerTests.cs" />
+    <Compile Include="WheelTests.cs" />
+    <Compile Include="../UiPreview/Audit.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

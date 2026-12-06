@@ -277,18 +277,70 @@ namespace Traffic.Sim
         private const double ConflictDist = 2.6;
         private const double DivergeDist = 3.0;
 
-        /// <summary>Fill in conflicts and siblings for the connectors of one intersection.</summary>
+        /// <summary>
+        /// Fill in conflicts and siblings for the connectors of one intersection. This is most of
+        /// the work of building a network, and the whole network is built again after every change
+        /// to a drawing, so it is done with some care: each path is sampled once, each pair of
+        /// paths is compared once each way, and a sample that lies outside the other path's box
+        /// is not measured against it at all. The answers are exactly those of measuring everything.
+        /// </summary>
         public static void Link(List<Lane> conns)
         {
-            foreach (var a in conns)
+            int n = conns.Count;
+            var xs = new double[n][];
+            var ys = new double[n][];
+            var box = new double[n][];
+            for (int i = 0; i < n; i++)
             {
+                Lane a = conns[i];
                 a.Conflicts = new List<Conflict>();
                 a.Siblings = new List<Sibling>();
-            }
-            foreach (var a in conns)
-            {
-                foreach (var b in conns)
+                LanePath path = a.Path;
+                // A point every quarter of a meter, and one more at the very end.
+                int count = 0;
+                for (double s = 0; s <= path.Length + 1e-6; s += Step) count++;
+                xs[i] = new double[count];
+                ys[i] = new double[count];
+                for (int k = 0; k < count; k++)
                 {
+                    PathPose p = path.At(Math.Min(k * Step, path.Length));
+                    xs[i][k] = p.X;
+                    ys[i][k] = p.Y;
+                }
+                double minX = double.PositiveInfinity, minY = double.PositiveInfinity, maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+                foreach (Vec v in path.Pts)
+                {
+                    minX = Math.Min(minX, v.X);
+                    minY = Math.Min(minY, v.Y);
+                    maxX = Math.Max(maxX, v.X);
+                    maxY = Math.Max(maxY, v.Y);
+                }
+                // Anything further outside the box than this is certainly not within ConflictDist of the path.
+                const double margin = ConflictDist + 0.01;
+                box[i] = new[] { minX - margin, minY - margin, maxX + margin, maxY + margin };
+            }
+            // close[i * n + j]: 0 not worked out yet, 1 never close, 2 close from `from` to `to` along i.
+            var close = new byte[n * n];
+            var from = new double[n * n];
+            var to = new double[n * n];
+            bool Close(int i, int j)
+            {
+                int at = i * n + j;
+                if (close[at] == 0)
+                {
+                    double f, t;
+                    close[at] = CloseRange(conns[i].Path, xs[i], ys[i], conns[j].Path, box[j], out f, out t) ? (byte)2 : (byte)1;
+                    from[at] = f;
+                    to[at] = t;
+                }
+                return close[at] == 2;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                Lane a = conns[i];
+                for (int j = 0; j < n; j++)
+                {
+                    Lane b = conns[j];
                     if (a.Id == b.Id) continue;
                     if (a.From == b.From)
                     {
@@ -297,10 +349,9 @@ namespace Traffic.Sim
                     }
                     // Lanes arriving side by side do not conflict, unless both feed the same lane on the far side.
                     if (a.FromArm == b.FromArm && a.Next != b.Next) continue;
-                    double mineIn, mineOut, theirIn, theirOut;
-                    if (CloseRange(a.Path, b.Path, out mineIn, out mineOut) && CloseRange(b.Path, a.Path, out theirIn, out theirOut))
+                    if (Close(i, j) && Close(j, i))
                     {
-                        a.Conflicts.Add(new Conflict { Foe = b.Id, SIn = mineIn, SOut = mineOut, FoeIn = theirIn, FoeOut = theirOut });
+                        a.Conflicts.Add(new Conflict { Foe = b.Id, SIn = from[i * n + j], SOut = to[i * n + j], FoeIn = from[j * n + i], FoeOut = to[j * n + i] });
                     }
                 }
                 // Stable order by where each conflict starts.
@@ -311,23 +362,41 @@ namespace Traffic.Sim
             }
         }
 
-        /// <summary>The stretch of path a that lies within ConflictDist of path b.</summary>
-        private static bool CloseRange(LanePath a, LanePath b, out double from, out double to)
+        private const double Step = 0.25;
+
+        /// <summary>The stretch of path a (sampled at ax, ay) that lies within ConflictDist of path b.</summary>
+        private static bool CloseRange(LanePath a, double[] ax, double[] ay, LanePath b, double[] bBox, out double from, out double to)
         {
-            double first = -1, last = -1;
-            const double step = 0.25;
-            for (double s = 0; s <= a.Length + 1e-6; s += step)
+            int first = -1, last = -1;
+            for (int k = 0; k < ax.Length; k++)
             {
-                PathPose p = a.At(Math.Min(s, a.Length));
-                if (b.Project(p.X, p.Y).D < ConflictDist)
-                {
-                    if (first < 0) first = s;
-                    last = s;
-                }
+                double x = ax[k], y = ay[k];
+                if (x < bBox[0] || y < bBox[1] || x > bBox[2] || y > bBox[3]) continue;
+                if (!Within(b, x, y)) continue;
+                if (first < 0) first = k;
+                last = k;
             }
-            from = Math.Max(0, first - step);
-            to = Math.Min(a.Length, last + step);
+            from = Math.Max(0, first * Step - Step);
+            to = Math.Min(a.Length, last * Step + Step);
             return first >= 0;
+        }
+
+        /// <summary>Whether a point is closer to a path than ConflictDist: the same answer as LanePath.Project gives, without finishing the search once one piece is near enough.</summary>
+        private static bool Within(LanePath b, double x, double y)
+        {
+            Vec[] pts = b.Pts;
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                Vec p = pts[i], q = pts[i + 1];
+                double dx = q.X - p.X, dy = q.Y - p.Y;
+                double t = ((x - p.X) * dx + (y - p.Y) * dy) / (dx * dx + dy * dy);
+                t = t < 0 ? 0 : t > 1 ? 1 : t;
+                double px = p.X + dx * t, py = p.Y + dy * t;
+                double d2 = (x - px) * (x - px) + (y - py) * (y - py);
+                // Only close to the limit does it take a square root to tell.
+                if (d2 < 6.5 || (d2 < 7.0 && Math.Sqrt(d2) < ConflictDist)) return true;
+            }
+            return false;
         }
 
         private static double DivergeAt(LanePath a, LanePath b)

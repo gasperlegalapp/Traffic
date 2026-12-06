@@ -25,6 +25,11 @@ namespace Traffic.Lab
         private readonly Dock dock = new Dock();
         private readonly LaneCard laneCard = new LaneCard();
         private readonly SignCard signCard = new SignCard();
+        /// <summary>The tools in a ring at the pointer (a right-click with nothing in hand, or the space bar), and the place on the ground it was opened over.</summary>
+        private readonly Wheel wheel = new Wheel();
+        private Vec wheelAt;
+        /// <summary>The click that picked from the wheel went down; when it comes up it is not a click on the map.</summary>
+        private bool swallowUp;
         private GuiSurface surface;
         private Texture2D white;
         private GUIStyle panel, heading, label, value, big, sub, tagStyle, stateStyle, button, buttonOn, toggle, hint, tagPrice, tagDetail, tagJoin;
@@ -37,6 +42,7 @@ namespace Traffic.Lab
         private bool panMoved;
         private Vector2 lastMouse, pressPixel;
         private const string ViewHelp = "Right-drag moves the view.  Wheel zooms.  Middle-drag, or Q and E, turns it.  N puts north back up.";
+        private const string WheelHelp = "Right-click, or the space bar: the tools, right where the pointer is.";
 
         private void BuildStyles()
         {
@@ -140,7 +146,8 @@ namespace Traffic.Lab
             dock.Grid = pen.Grid;
             dock.Shape = pen.Shape;
             if (dock.Roads.Length == 0) dock.Roads = RoadTiles();
-            dock.Road = roadChoice;
+            // A road taken up from the map ("more of this") may be a kind with no tile of its own: then no tile is lit.
+            dock.Road = SameKind(pen.Type, RoadType.Offered(roadChoice, middleChoice[RoadType.Toolbar[roadChoice].Group])) ? roadChoice : -1;
             for (int i = 0; i < middleChoice.Length; i++) dock.Middle[i] = middleChoice[i];
             dock.Height = levelChoice;
             if (dock.HeightNotes[1] == null) dock.HeightNotes = HeightNotes();
@@ -150,6 +157,22 @@ namespace Traffic.Lab
             Vector2 mouse = e.mousePosition;
             if (e.type == EventType.Repaint) dock.Draw(surface, mouse.x, mouse.y);
             bool overDock = dock.Contains(mouse.x, mouse.y);
+            // The wheel, while it is open, has the first word on every press: a click on it picks, and any
+            // press anywhere else only shuts it (a click on the toolbar still does what it would have).
+            if (!building) wheel.Shut();
+            bool wheelOpen = wheel.Open;
+            if (wheelOpen && e.type == EventType.ScrollWheel) wheel.Shut();
+            if (wheelOpen && e.type == EventType.MouseDown)
+            {
+                WheelItem pick = e.button == 0 && !overDock ? wheel.ItemAt(mouse.x, mouse.y) : default(WheelItem);
+                wheel.Shut();
+                if (!overDock)
+                {
+                    WheelClick(pick);
+                    swallowUp = e.button == 0;
+                    e.Use();
+                }
+            }
             if (e.type == EventType.MouseDown && e.button == 0 && overDock)
             {
                 DockItem hit = dock.ItemAt(mouse.x, mouse.y);
@@ -273,6 +296,22 @@ namespace Traffic.Lab
                 GUI.Label(new Rect(r.x + 12, r.y + 5, size.x + 4, 18), ViewHelp, hint);
             }
 
+            // And under it, while building, how to get the tools without going down to the toolbar for them.
+            if (building)
+            {
+                Vector2 size = hint.CalcSize(new GUIContent(WheelHelp));
+                var r = new Rect(w - size.x - 36, 46, size.x + 24, 28);
+                Card(r, 14);
+                GUI.Label(new Rect(r.x + 12, r.y + 5, size.x + 4, 18), WheelHelp, hint);
+            }
+
+            if (wheel.Open)
+            {
+                wheel.Tool = pen.Tool;
+                wheel.Zoning = (int)pen.Zoning;
+                if (e.type == EventType.Repaint) wheel.Draw(surface, mouse.x, mouse.y);
+            }
+
             if (Time.unscaledTime < toastUntil)
             {
                 Vector2 size = label.CalcSize(new GUIContent(toast));
@@ -281,7 +320,7 @@ namespace Traffic.Lab
                 GUI.Label(new Rect(r.x + 16, r.y + 8, size.x + 4, 20), toast, label);
             }
 
-            bool overUi = overDock || overCard || top.Contains(mouse) || lab.Contains(mouse) || (car != null && inspector.Contains(mouse));
+            bool overUi = wheelOpen || wheel.Open || overDock || overCard || top.Contains(mouse) || lab.Contains(mouse) || (car != null && inspector.Contains(mouse));
             HandleSceneInput(e, overUi, scale);
         }
 
@@ -312,6 +351,80 @@ namespace Traffic.Lab
             t.filterMode = FilterMode.Bilinear;
             t.Apply();
             return t;
+        }
+
+        /// <summary>Open the wheel at a place on the screen (in pixels), unless that is over a panel.</summary>
+        private void OpenWheel(Vector2 pixel, float scale)
+        {
+            Vec p;
+            if (!building || !GroundAt(pixel, out p)) return;
+            wheelAt = p;
+            RoadType kind = pen.KindAt(p);
+            wheel.Like = kind != null ? Wheel.Picture(kind) : null;
+            wheel.OpenAt(pixel.x / scale, pixel.y / scale, Screen.width / scale, dock.Top - 8);
+        }
+
+        /// <summary>Something on the wheel was clicked.</summary>
+        private void WheelClick(WheelItem item)
+        {
+            switch (item.Kind)
+            {
+                case WheelKind.Tool:
+                    pen.Tool = item.Index;
+                    StopDrawing();
+                    break;
+                case WheelKind.Zone:
+                    pen.Tool = RoadPen.Zone;
+                    pen.Zoning = (ZoneKind)item.Index;
+                    break;
+                case WheelKind.Like:
+                    MoreOf(wheelAt);
+                    break;
+            }
+        }
+
+        /// <summary>Take up the road tool with the kind of the road at a place, and light its tile on the toolbar if it has one.</summary>
+        private void MoreOf(Vec p)
+        {
+            RoadType kind = pen.KindAt(p);
+            if (kind == null || !pen.TakeKind(p)) return;
+            for (int i = 0; i < RoadType.Toolbar.Length; i++)
+            {
+                for (int m = 0; m < RoadType.ToolbarMiddles.Length; m++)
+                {
+                    if (!SameKind(kind, RoadType.Offered(i, m))) continue;
+                    roadChoice = i;
+                    RoadType tile = RoadType.Toolbar[i];
+                    if (!tile.OneWay && tile.Group != RoadType.Highway) middleChoice[tile.Group] = m;
+                    Toast("More of this: " + kind.Name);
+                    return;
+                }
+            }
+            Toast("More of this: " + kind.Name);
+        }
+
+        private static bool SameKind(RoadType a, RoadType b)
+        {
+            return a != null && b != null && a.Group == b.Group && a.Forward == b.Forward && a.Backward == b.Backward
+                && (a.Median > 0) == (b.Median > 0) && a.CenterLane == b.CenterLane && a.Bays == b.Bays && a.Planted == b.Planted;
+        }
+
+        /// <summary>The next kind of road on the toolbar, or the one before: the Tab key.</summary>
+        private void StepRoad(int by)
+        {
+            int n = RoadType.Toolbar.Length;
+            roadChoice = ((roadChoice + by) % n + n) % n;
+            if (pen.Tool != RoadPen.Road && pen.Tool != RoadPen.Replace) pen.Tool = RoadPen.Road;
+            pen.Type = RoadType.Offered(roadChoice, middleChoice[RoadType.Toolbar[roadChoice].Group]);
+        }
+
+        /// <summary>Build a level higher or lower: Page Up and Page Down, or Shift and the mouse wheel.</summary>
+        private void StepHeight(int by)
+        {
+            int to = Mathf.Clamp(Dock.HeightLevels[levelChoice] + by, -3, 3);
+            levelChoice = System.Array.IndexOf(Dock.HeightLevels, to);
+            pen.Level = to;
+            Toast(to == 0 ? "On the ground" : to > 0 ? "Bridge, level " + to : "Tunnel, level " + -to);
         }
 
         /// <summary>Something on the toolbar was clicked.</summary>
@@ -886,6 +999,10 @@ namespace Traffic.Lab
 
         // ------------------------------------------------------------ mouse and keyboard
 
+        private const KeyCode KeypadEnterKey = KeyCode.KeypadEnter;
+        /// <summary>Keys that are down and have already done their one thing.</summary>
+        private readonly System.Collections.Generic.HashSet<KeyCode> down = new System.Collections.Generic.HashSet<KeyCode>();
+
         private void HandleSceneInput(Event e, bool overUi, float scale)
         {
             Vector2 pixel = e.mousePosition * scale;
@@ -899,6 +1016,14 @@ namespace Traffic.Lab
                     {
                         // The left button builds and picks things; it never moves the view. With the move tool a press
                         // on a point or a road takes hold of it; any other press is a click, there and then.
+                        if (building && e.alt)
+                        {
+                            // Alt and a click on a road: build more of its kind.
+                            Vec at;
+                            if (GroundAt(pixel, out at)) MoreOf(at);
+                            swallowUp = true;
+                            break;
+                        }
                         grabbing = building && GrabAt(pixel);
                         if (grabbing) break;
                         if (building) EditClick(pixel);
@@ -937,24 +1062,47 @@ namespace Traffic.Lab
                     if (e.button == 0)
                     {
                         if (grabbing) GrabDrop();
-                        else if (building && !overUi) EditLift(pixel);
+                        else if (building && !overUi && !swallowUp) EditLift(pixel);
                         grabbing = false;
+                        swallowUp = false;
                     }
                     else if (e.button == 1)
                     {
                         // A right-click that did not drag the view takes back the last click of the road being drawn.
-                        if (panning && !panMoved && building) pen.Back();
+                        // With nothing in hand to take back, it opens the wheel of tools where the pointer is.
+                        if (panning && !panMoved && building)
+                        {
+                            if (pen.Busy || pen.Picked) pen.Back();
+                            else OpenWheel(pixel, scale);
+                        }
                         panning = false;
                     }
                     else if (e.button == 2) turning = false;
                     break;
                 case EventType.ScrollWheel:
-                    if (!overUi) Zoom(Mathf.Exp(e.delta.y * 0.04f), pixel);
+                    if (overUi) break;
+                    if (building && e.shift && (pen.Tool == RoadPen.Road || pen.Tool == RoadPen.Replace))
+                    {
+                        // Shift and the wheel raise and lower the road being drawn. (Some systems turn a shifted wheel sideways.)
+                        float turn = e.delta.y != 0 ? e.delta.y : e.delta.x;
+                        if (turn != 0) StepHeight(turn < 0 ? 1 : -1);
+                    }
+                    else Zoom(Mathf.Exp(e.delta.y * 0.04f), pixel);
                     break;
                 case EventType.KeyUp:
                     held.Remove(e.keyCode);
+                    down.Remove(e.keyCode);
                     break;
                 case EventType.KeyDown:
+                    // A key held down is sent again and again. For the keys that switch something over and back
+                    // (the wheel, Drive and Build, the next zone) only the first counts.
+                    if ((e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey || e.keyCode == KeyCode.Z) && !down.Add(e.keyCode)) break;
+                    if (wheel.Open && e.keyCode != KeyCode.None)
+                    {
+                        // Any key shuts the wheel; the space bar and Esc do nothing more than that.
+                        wheel.Shut();
+                        if (e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Escape) break;
+                    }
                     if (!(e.control || e.command || e.alt))
                     {
                         // Keys that move or turn the view work while they are held: see LabApp.MoveView.
@@ -972,6 +1120,11 @@ namespace Traffic.Lab
                     }
                     if (building)
                     {
+                        if (e.keyCode == KeyCode.Space && !(e.control || e.command || e.alt))
+                        {
+                            if (!overUi) OpenWheel(pixel, scale);
+                            break;
+                        }
                         if (e.keyCode == KeyCode.Escape) StopDrawing();
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);
                         else if (e.keyCode == KeyCode.Y && (e.control || e.command)) Undo(redo, undo);
@@ -981,6 +1134,16 @@ namespace Traffic.Lab
                         {
                             pen.Tool = RoadPen.Road;
                             pen.Shape = e.keyCode - KeyCode.Alpha1;
+                        }
+                        else if (e.keyCode == KeyCode.Tab) StepRoad(e.shift ? -1 : 1);
+                        else if (e.keyCode == KeyCode.PageUp) StepHeight(1);
+                        else if (e.keyCode == KeyCode.PageDown) StepHeight(-1);
+                        else if (e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey) later = () => SetBuilding(false);
+                        else if (e.keyCode == KeyCode.Z)
+                        {
+                            // The zone tool; pressed again, the next zone in the tray's order, and round to the first.
+                            if (pen.Tool != RoadPen.Zone) pen.Tool = RoadPen.Zone;
+                            else pen.Zoning = pen.Zoning == ZoneKind.Residential ? ZoneKind.Commercial : pen.Zoning == ZoneKind.Commercial ? ZoneKind.Industrial : pen.Zoning == ZoneKind.Industrial ? ZoneKind.None : ZoneKind.Residential;
                         }
                         else if (e.keyCode == KeyCode.M) pen.Tool = RoadPen.Move;
                         else if (e.keyCode == KeyCode.L) pen.Tool = RoadPen.Lane;
@@ -996,6 +1159,7 @@ namespace Traffic.Lab
                             pen.Grid = RoadPen.GridFeet[next];
                         }
                     }
+                    else if ((e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey) && Buildable) later = () => SetBuilding(true);
                     else if (e.keyCode == KeyCode.Space) paused = !paused;
                     else if (e.keyCode == KeyCode.K) SetNight(!night);
                     else if (e.keyCode == KeyCode.Period)

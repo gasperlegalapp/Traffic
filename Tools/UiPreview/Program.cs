@@ -217,6 +217,12 @@ internal static class Program
         string page = "<!doctype html><meta charset='utf-8'><style>body{margin:0;font-family:Arial,'Liberation Sans',sans-serif}div,img{position:absolute;box-sizing:border-box}</style>\n"
             + "<div style='position:relative;width:" + w + "px;height:" + (states.Length * h + 130 + scenesHigh) + "px'>\n" + backdrop + s.Html + scenes + "</div>";
         File.WriteAllText(args.Length > 0 ? args[0] : "toolbar.html", page);
+        // A second file, if asked for: how far the pointer has to go to change tools, before and now.
+        if (args.Length > 1)
+        {
+            File.WriteAllText(args[1], Reach.Page());
+            Console.Write(Reach.Table());
+        }
     }
 }
 

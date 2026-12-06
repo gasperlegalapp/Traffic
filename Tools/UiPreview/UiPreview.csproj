@@ -11,5 +11,7 @@
     <Compile Include="../../Assets/Scripts/Ui/**/*.cs" />
     <Compile Include="../../Assets/Scripts/Sim/**/*.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="Audit.cs" />
+    <Compile Include="Reach.cs" />
   </ItemGroup>
 </Project>

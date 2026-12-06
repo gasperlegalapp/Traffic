@@ -1137,6 +1137,29 @@ namespace Traffic.Ui
             return node;
         }
 
+        /// <summary>The kind of road within reach of a spot, or null: what "more of this" would build.</summary>
+        public RoadType KindAt(Vec p)
+        {
+            if (map == null) return null;
+            Vec on;
+            int seg = map.NearestSegment(p, RoadReach, out on);
+            return seg >= 0 && !map.Segments[seg].Ring ? map.Segments[seg].Type : null;
+        }
+
+        /// <summary>
+        /// Take up the road tool with the kind of the road at a spot, to build more of it without
+        /// finding its tile on the toolbar. False where there is no road.
+        /// </summary>
+        public bool TakeKind(Vec p)
+        {
+            RoadType kind = KindAt(p);
+            if (kind == null) return false;
+            Tool = Road;
+            if (shape == Roundabout) Shape = Straight;
+            Type = kind;
+            return true;
+        }
+
         /// <summary>The road within reach of a spot that the move tool could bend, or -1.</summary>
         private int BendableAt(Vec p)
         {

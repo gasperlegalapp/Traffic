@@ -716,14 +716,25 @@ namespace Traffic.Sim
         /// <summary>How many road ends meet at a node. A loop that starts and ends there counts twice.</summary>
         private int EndsAt(int node)
         {
-            int count = 0;
-            foreach (RoadSpec r in roads)
+            // Counted once for all the nodes, and again only if a road has been added since: asking the roads
+            // afresh for every node made building a large town slow.
+            if (endsOf != roads.Count)
             {
-                if (r.A == node) count++;
-                if (r.B == node) count++;
+                ends.Clear();
+                foreach (RoadSpec r in roads)
+                {
+                    int n;
+                    ends[r.A] = ends.TryGetValue(r.A, out n) ? n + 1 : 1;
+                    ends[r.B] = ends.TryGetValue(r.B, out n) ? n + 1 : 1;
+                }
+                endsOf = roads.Count;
             }
-            return count;
+            int count;
+            return ends.TryGetValue(node, out count) ? count : 0;
         }
+
+        private readonly Dictionary<int, int> ends = new Dictionary<int, int>();
+        private int endsOf = -1;
 
         private static bool Occupied(List<TrackSpec> specs, double[] fromSt, double[] toSt, int slot, double s)
         {

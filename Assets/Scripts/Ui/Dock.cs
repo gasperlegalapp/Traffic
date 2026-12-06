@@ -84,14 +84,16 @@ namespace Traffic.Ui
         public bool Building, Paused, CanUndo, CanRedo;
         /// <summary>0 draws roads, 1 bulldozes, 2 replaces a road with the kind chosen, 3 moves and bends what is there, 4 adds and removes lanes, 5 sets signs, lights and speed limits.</summary>
         public int Tool;
-        private static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign", "zone" };
-        private static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones" };
+        public static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign", "zone" };
+        public static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones" };
+        /// <summary>The key that picks up each tool, shown small in the corner of its button so nobody has to be told.</summary>
+        public static readonly string[] ToolKeys = { "1", "B", "R", "M", "L", "T", "Z" };
         /// <summary>What the zone tool paints: 1 residential, 2 commercial, 3 industrial, 0 to take zoning away.</summary>
         public int Zoning = 1;
         /// <summary>The zone tool's choices in the order its tray shows them, their names and their colors.</summary>
         private static readonly int[] ZoneOrder = { 1, 2, 3, 0 };
-        private static readonly string[] ZoneTitles = { "Remove", "Residential", "Commercial", "Industrial" };
-        private static readonly uint[] ZoneColors = { 0xFF596670, 0xFFE0483F, 0xFF3F7FE0, 0xFFF2C230 };
+        public static readonly string[] ZoneTitles = { "Remove", "Residential", "Commercial", "Industrial" };
+        public static readonly uint[] ZoneColors = { 0xFF596670, 0xFFE0483F, 0xFF3F7FE0, 0xFFF2C230 };
         private bool zoneTray;
         private double zoneX, zoneY, zoneW, zoneH;
         /// <summary>True after dark: lamps, headlights and signals do the lighting.</summary>
@@ -399,7 +401,7 @@ namespace Traffic.Ui
                         }
                         break;
                     case DockKind.Tool:
-                        Labeled(s, item, ToolIcons[item.Index], ToolNames[item.Index], Tool == item.Index, hot, true);
+                        Labeled(s, item, ToolIcons[item.Index], ToolNames[item.Index], Tool == item.Index, hot, true, ToolKeys[item.Index]);
                         break;
                     case DockKind.Undo:
                         Labeled(s, item, "undo", "Undo", false, hot, CanUndo);
@@ -411,13 +413,13 @@ namespace Traffic.Ui
                         Labeled(s, item, "trash", "Clear", false, hot, true);
                         break;
                     case DockKind.Pause:
-                        Labeled(s, item, Paused ? "play" : "pause", Paused ? "Play" : "Pause", false, hot, true);
+                        Labeled(s, item, Paused ? "play" : "pause", Paused ? "Play" : "Pause", false, hot, true, "Space");
                         break;
                     case DockKind.Step:
-                        Labeled(s, item, "step", "Step", false, hot, true);
+                        Labeled(s, item, "step", "Step", false, hot, true, ".");
                         break;
                     case DockKind.Night:
-                        Labeled(s, item, Night ? "moon" : "sun", Night ? "Night" : "Day", false, hot, true);
+                        Labeled(s, item, Night ? "moon" : "sun", Night ? "Night" : "Day", false, hot, true, "K");
                         break;
                     case DockKind.Shape:
                         if (Shape != item.Index) s.Fill(item.X, item.Y, item.W, item.H, 12, Lift);
@@ -434,11 +436,13 @@ namespace Traffic.Ui
                         s.Fill(item.X, item.Y, item.W, item.H, 16, hot ? GoHot : Go);
                         s.Icon("play", item.X + 22, item.Y + 18, 22, Ink);
                         s.Text("Drive", item.X + 52, item.Y, item.W - 60, item.H, 20, true, 0, Ink);
+                        s.Text("Enter", item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
                         break;
                     case DockKind.Build:
                         s.Fill(item.X, item.Y, item.W, item.H, 16, hot ? 0xFF8BF0D6 : Accent);
                         s.Icon("cone", item.X + 20, item.Y + 17, 24, Ink);
                         s.Text("Build", item.X + 52, item.Y, item.W - 60, item.H, 20, true, 0, Ink);
+                        s.Text("Enter", item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
                         break;
                     case DockKind.Road:
                         RoadTile(s, item, Shown(Roads[item.Index]), Road == item.Index, hot);
@@ -479,13 +483,15 @@ namespace Traffic.Ui
 
         /// <summary>A square button with an icon in the middle.</summary>
         /// <summary>A button on the bar: its picture over its name.</summary>
-        private static void Labeled(ISurface s, DockItem item, string icon, string name, bool chosen, bool hot, bool enabled)
+        private static void Labeled(ISurface s, DockItem item, string icon, string name, bool chosen, bool hot, bool enabled, string key = null)
         {
             s.Fill(item.X, item.Y, item.W, item.H, 16, chosen ? Accent : hot && enabled ? Hover : Lift);
             uint ink = chosen ? Ink : enabled ? Light : 0x4DE7EDF0;
             const double size = 26;
             s.Icon(icon, item.X + (item.W - size) / 2, item.Y + 7, size, ink);
             s.Text(name, item.X, item.Y + 36, item.W, 16, 11, true, 1, ink);
+            // Its key, small and faint in the corner.
+            if (key != null) s.Text(key, item.X, item.Y + 3, item.W - 7, 12, 9, true, 2, chosen ? 0x990C1A16u : 0x80E7EDF0u);
         }
 
         private static void Glyph(ISurface s, DockItem item, string icon, bool chosen, bool hot, bool enabled)
@@ -497,7 +503,7 @@ namespace Traffic.Ui
         }
 
         /// <summary>A little picture of the road from above: its lanes, lane lines, median and which way it runs.</summary>
-        private static void RoadTile(ISurface s, DockItem item, DockRoad road, bool chosen, bool hot)
+        public static void RoadTile(ISurface s, DockItem item, DockRoad road, bool chosen, bool hot)
         {
             int lanes = road.Forward + road.Backward;
             double lane = lanes >= 4 ? 6 : lanes == 3 ? 7 : 8;
@@ -612,9 +618,9 @@ namespace Traffic.Ui
             {
                 case DockKind.Tool:
                     title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : item.Index == 6 ? "Zones" : "Signs";
-                    body = item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none."
+                    body = item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none.\nKey Z; press it again for the next zone."
                         : item.Index == 5 ? "Set the rules of the road. Click a lane, and a card sets what runs the intersection it leads to (a traffic light, stop signs all round, a stop or yield sign on that street only, or nothing) and the speed limit posted on its road.\nThe rules are Ohio's: a stop sign means stop, then give way to anything close enough to be a danger; with no signs, the driver on the left gives way to the one on the right.\nKey T."
-                        : item.Index == 0 ? "Draw roads. Pick a shape and a kind of road, then click on the ground.\nKeys 1, 2 and 3 pick the shape."
+                        : item.Index == 0 ? "Draw roads. Pick a shape and a kind of road, then click on the ground.\nKeys 1, 2 and 3 pick the shape. Tab steps to the next kind of road, Shift+Tab back. Alt+click a road to build more of its kind."
                         : item.Index == 1 ? "Click a road to remove it.\nKey B."
                         : item.Index == 2 ? "Pick a kind of road, then click a road to change it to that kind: wider or narrower, faster or slower, one-way or two.\nKey R."
                         : item.Index == 3 ? "Drag a point to move it, and the roads that meet there follow.\nDrag the middle of a road to bend it into a curve, or pull a curve back straight.\nKey M."
@@ -638,11 +644,11 @@ namespace Traffic.Ui
                     break;
                 case DockKind.Drive:
                     title = "Drive";
-                    body = "Open the roads and let the traffic in.";
+                    body = "Open the roads and let the traffic in.\nEnter key.";
                     break;
                 case DockKind.Build:
                     title = "Build";
-                    body = "Send the traffic home and change the roads.";
+                    body = "Send the traffic home and change the roads.\nEnter key.";
                     break;
                 case DockKind.Pause:
                     title = Paused ? "Play" : "Pause";
@@ -698,7 +704,7 @@ namespace Traffic.Ui
                     {
                         int level = HeightLevels[item.Index];
                         title = level == 0 ? "On the ground" : level > 0 ? "Bridge, level " + level : "Tunnel, level " + -level;
-                        body = HeightNotes[item.Index] ?? "";
+                        body = (HeightNotes[item.Index] ?? "") + "\nPage Up and Page Down, or Shift and the mouse wheel, step through the heights.";
                     }
                     break;
             }
