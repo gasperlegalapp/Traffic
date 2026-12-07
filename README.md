@@ -57,6 +57,10 @@ Controls: add cars, pick or tune the driver for new cars, click a car to inspect
 
 Tools without the trip to the toolbar: a right-click with nothing in hand, or the space bar, opens the tools in a ring round the pointer; push toward one and click. Over a road, the middle of the ring builds more of that road's kind (so does Alt and a click). Every tool also has a key, printed in the corner of its button: 1, 2, 3 for a straight road, a curve and a roundabout, L lanes, T signs, Z zones (again for the next zone), M move, R replace, B bulldoze, Tab for the next kind of road, Page Up and Page Down for bridges and tunnels, K night, and Enter to open the roads to traffic or go back to building.
 
+## A Windows app, without the editor
+
+In Unity, with Play stopped, choose **Traffic > Build Windows App** from the menu bar. After a few minutes a folder opens with `Traffic.exe` in it (`Build\Windows`); double-click that to play, with Unity closed. Or, with the project closed in Unity, double-click `Build-Windows.bat` in the project folder, which does the same from the command line. Build again after each `git pull` to get the changes. The app keeps its own saved drawing, apart from the one made in the editor.
+
 ## Art
 
 The motorcycle, the big box truck, the semi with its box and tank trailers, and the school bus are built in code from boxes and drums; the trucks carry the names and slogans of made-up companies. The cars, delivery trucks and rocks are from [Kenney's](https://www.kenney.nl) Car Kit and Nature Kit, and the ground, asphalt, concrete and gravel textures are built from photo scans by [ambientCG](https://ambientcg.com). All are public domain (CC0). Buildings are from Kenney's City Kits (Suburban, Commercial, Industrial; CC0), with the kinds those lack made in code to match (`Tools/BakeArt/made.py`: row houses and towers of homes, gas stations, places to eat, offices, workshops and factories). Trees and bushes are shaped in code and covered with a foliage texture. The sources are in `Art/`; `Tools/BakeArt/bake.py` converts them into the one file the game loads. Motorcycles, roads, signals and the interface are drawn by code.
