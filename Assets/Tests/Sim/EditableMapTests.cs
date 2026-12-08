@@ -385,8 +385,12 @@ namespace Traffic.Tests
             // The ramp comes in beside the highway's lanes, not into the middle of them.
             Lane ramp = world.Lanes[rampConn.From];
             PathPose end = ramp.Path.At(ramp.Length);
-            Assert.Less(end.Y, outside.Path.At(0).Y - NetworkBuilder.LaneW / 2, "the ramp arrives beside the outside lane");
-            Assert.Less(Math.Abs(end.H), 0.3, "the ramp should arrive nearly alongside");
+            // It is on a circle that brings it round into the outside lane by the far side of the junction, so it arrives
+            // to the right of that lane and still turning toward it. (It used to arrive a whole lane out and almost
+            // alongside, and traffic swerved the rest of the way.)
+            Assert.Less(end.Y, outside.Path.At(0).Y - 1.5, "the ramp arrives to the right of the outside lane");
+            Assert.Less(Math.Abs(end.H), 0.8, "heading in, but not across");
+            Assert.Greater(rampConn.Path.TightestTurn(), 14, "and the way across is a curve a car takes without swerving");
         }
 
         [Test]
@@ -901,9 +905,11 @@ namespace Traffic.Tests
         }
 
         [Test]
-        public void StraightStreetsMeetInATightCorner()
+        public void StraightStreetsMeetInACornerOneSquareAcross()
         {
-            // Two straight stretches of a street: the corner of a city block, not a sweeping curve.
+            // Two straight stretches of a street: the corner of a city block. Not a sweeping curve, which the player
+            // turned down, and not the 5 m they then had, at which traffic all but stopped: the curve starts one
+            // square of the grid (50 ft) before the corner and ends one square after it.
             var map = new EditableMap();
             Assert.IsNull(map.TryAdd(P(-150, 0), P(0, 0), T("s2"), true));
             Assert.IsNull(map.TryAdd(P(0, 0), P(0, 150), T("s2"), true));
@@ -911,17 +917,19 @@ namespace Traffic.Tests
             Assert.AreEqual(2, world.Nodes.Count, "still one road, with no junction at the corner");
             double nearest, tightest;
             Corner(world, P(0, 0), out nearest, out tightest);
-            Assert.Less(nearest, 4, "the road stays close to the corner the player drew");
-            Assert.Greater(tightest, 5, "but its lanes still turn, on a curve a car can drive");
-            Assert.Less(tightest, 12);
-            // The road is straight until a few meters from the corner.
+            Assert.Less(nearest, 6.5, "the road stays close to the corner the player drew");
+            Assert.Greater(tightest, 11, "and its lanes turn on a curve traffic takes without crawling");
+            Assert.Less(tightest, 19);
+            // The radius the simulation slows for is the same: it was once read as a third of it, from the joints of the line.
+            foreach (Lane lane in world.Lanes) Assert.Greater(lane.Path.MinRadius(), 11, "lane " + lane.Id);
+            // The road is straight until a square from the corner.
             foreach (Lane lane in world.Lanes)
             {
                 for (double d = 0; d <= lane.Length; d += 2)
                 {
                     PathPose at = lane.Path.At(d);
-                    if (at.X < -12) Assert.Less(Math.Abs(Math.Abs(at.Y) - NetworkBuilder.LaneW / 2), 0.05, "straight along the first stretch");
-                    if (at.Y > 12) Assert.Less(Math.Abs(Math.Abs(at.X) - NetworkBuilder.LaneW / 2), 0.05, "straight along the second");
+                    if (at.X < -EditableMap.ZoneSquare - 0.5) Assert.Less(Math.Abs(Math.Abs(at.Y) - NetworkBuilder.LaneW / 2), 0.05, "straight along the first stretch");
+                    if (at.Y > EditableMap.ZoneSquare + 0.5) Assert.Less(Math.Abs(Math.Abs(at.X) - NetworkBuilder.LaneW / 2), 0.05, "straight along the second");
                 }
             }
 
@@ -1045,7 +1053,8 @@ namespace Traffic.Tests
             {
                 double nearest = double.PositiveInfinity;
                 foreach (Lane lane in world.Lanes) nearest = Math.Min(nearest, lane.Path.Project(corner.X, corner.Y).D);
-                Assert.Less(nearest, 5.5, "every corner is tight");
+                Assert.Less(nearest, 13, "every corner is a corner: an avenue's begins two squares out");
+                Assert.Greater(nearest, 5.5, "and none is the hairpin it was");
             }
             var sim = new Simulation(world, 4);
             for (int i = 0; i < 6; i++) sim.Spawn(DriverParams.Normal, 0);
@@ -2598,11 +2607,25 @@ namespace Traffic.Tests
             Assert.AreEqual(0, world.Nodes.Count(n => n.Controlled));
             Lane arriving = world.Lanes.Single(l => l.Kind == LaneKind.Road && l.Node == world.Nodes.Single(n => n.Arms.Count == 3).Id);
             Assert.AreEqual(2, Enumerable.Range(0, Lane.Turns).Count(t => arriving.Connectors[t] >= 0), "the one lane serves both roads");
-            // Two lanes parting into two roads must part by more than a few degrees.
+            // Two lanes parting into two roads only a few degrees apart was refused. It is each lane carrying on as a road
+            // of its own, which needs no room to part in: they are joined lane for lane, with nothing picked.
             var tight = new EditableMap();
             Assert.IsNull(tight.TryAdd(P(-300, 0), P(0, 0), T("a1x2"), true));
             Assert.IsNull(tight.TryAdd(P(0, 0), P(300, 15), T("a1"), true));
-            Assert.IsNotNull(tight.TryAdd(P(0, 0), P(300, -15), T("a1"), true));
+            Assert.IsNull(tight.TryAdd(P(0, 0), P(300, -15), T("a1"), true));
+            World parted = tight.ToWorld();
+            Assert.AreEqual(0, parted.Nodes.Count(n => n.Controlled));
+            var onward = new HashSet<int>();
+            foreach (Lane lane in parted.Lanes.Where(l => l.Kind == LaneKind.Road && l.Connectors != null))
+            {
+                int[] ways = lane.Connectors.Where(c => c >= 0).ToArray();
+                Assert.AreEqual(1, ways.Length, "each lane has the one way on");
+                Assert.IsTrue(onward.Add(parted.Lanes[parted.Lanes[ways[0]].Next].Road), "and a road to itself");
+                // The left lane takes the road on the left, so the two never cross.
+                PathPose end = parted.Lanes[parted.Lanes[ways[0]].Next].Path.At(250);
+                Assert.AreEqual(lane.Slot == 0 ? 1 : -1, Math.Sign(end.Y), "lane in slot " + lane.Slot);
+            }
+            Assert.AreEqual(2, onward.Count);
 
             var sim = new Simulation(world, 6);
             sim.ArrivalsPerMinute = 16;

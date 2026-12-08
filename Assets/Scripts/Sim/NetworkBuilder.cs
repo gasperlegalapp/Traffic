@@ -59,6 +59,13 @@ namespace Traffic.Sim
         public const double SolidLine = 20;
         private const double Taper = 18;
         private const double CornerRadius = 5;
+        /// <summary>
+        /// The radius the tightest turn at an intersection is given room for, where roads meet at a narrow angle,
+        /// and the largest an intersection is made for the sake of it.
+        /// </summary>
+        private const double TurnRadius = 4, MostComfort = 30;
+        /// <summary>How far from a corner between two kinds of road the turn begins: a square of the builder's grid, 50 ft.</summary>
+        private const double BendReach = 15.24;
         /// <summary>25 mph: the default, for a side street.</summary>
         public const double CitySpeed = 11.2;
         /// <summary>35 mph: a main street, or a ramp.</summary>
@@ -268,6 +275,12 @@ namespace Traffic.Sim
         /// pointer moves. Build then returns nothing.
         /// </summary>
         public bool FitsOnly;
+        /// <summary>
+        /// Give corners between two kinds of road, and intersections where roads meet at a narrow angle, room to turn
+        /// in (see BendReach and TurnRadius). On for a map the player draws. The maps laid out by hand in code
+        /// (LabWorld, Maps) were measured out with the smaller sizes and keep them.
+        /// </summary>
+        public bool Roomy;
 
         public World Build()
         {
@@ -281,6 +294,11 @@ namespace Traffic.Sim
             // A node where a ramp attaches, and the widest road end at each node.
             var rampAt = new bool[nodePos.Count];
             var widest = new double[nodePos.Count];
+            // How much of each intersection's size is only there to give a narrow corner room to turn in: given up where a road is too short for it.
+            var comfort = new double[nodePos.Count];
+            // The speed limit of the slowest road at each node.
+            var slowest = new double[nodePos.Count];
+            for (int i = 0; i < slowest.Length; i++) slowest[i] = double.MaxValue;
             for (int i = 0; i < radius.Length; i++)
             {
                 radius[i] = 12;
@@ -296,6 +314,8 @@ namespace Traffic.Sim
                 radius[r.B] = Math.Max(radius[r.B], halfB + CornerRadius);
                 widest[r.A] = Math.Max(widest[r.A], halfA);
                 widest[r.B] = Math.Max(widest[r.B], halfB);
+                slowest[r.A] = Math.Min(slowest[r.A], r.Speed);
+                slowest[r.B] = Math.Min(slowest[r.B], r.Speed);
                 if (r.OwnA || r.ShiftA != 0 || r.OffA.X != 0 || r.OffA.Y != 0) rampAt[r.A] = true;
                 if (r.OwnB || r.ShiftB != 0 || r.OffB.X != 0 || r.OffB.Y != 0) rampAt[r.B] = true;
 
@@ -341,6 +361,35 @@ namespace Traffic.Sim
                         if (between <= 0) between += 2 * Math.PI;
                         if (between < Math.PI) radius[i] = Math.Max(radius[i], (one[1] + next[1] + 1) / (2 * Math.Sin(between / 2)));
                     }
+                    // Where one kind of road carries on as another round a corner, the corner is as wide as a corner in a road of
+                    // one kind is drawn (EditableMap.CornerReach): the road turns on about 50 ft where a street is one of the two,
+                    // and 100 ft between faster roads. It was whatever the junction's own size came to, 30 ft or so. Like the
+                    // rest of a bend's size this is given up where a road beside it is short.
+                    if (Roomy && ends == 2 && around.Count == 2 && nodeMode[i] == JunctionMode.Free)
+                    {
+                        double apart = Math.Abs(Wrap(around[1][0] - around[0][0])), turns = Math.PI - apart;
+                        if (turns > 0.2) radius[i] = Math.Max(radius[i], Math.Min(slowest[i] < 14 ? BendReach : 2 * BendReach, (widest[i] + 12) * Math.Tan(Math.Min(turns, 2.4) / 2) + 6));
+                    }
+                    // And room to turn. Where two roads meet at a narrow angle the turn round the corner between them is
+                    // a hairpin: from the curb lane of one to the curb lane of the other. With the stop lines only just
+                    // clear of each other it was a turn on two or three meters, which no car makes. Stop lines further out
+                    // leave it TurnRadius to turn on. (Roads that meet square already have twice that.)
+                    if (Roomy && ends > 2 && nodeMode[i] != JunctionMode.Free)
+                    {
+                        double roomy = radius[i];
+                        for (int k = 0; k < around.Count; k++)
+                        {
+                            double[] one = around[k], next = around[(k + 1) % around.Count];
+                            double between = next[0] - one[0];
+                            if (between <= 0) between += 2 * Math.PI;
+                            if (between >= Math.PI / 2) continue;
+                            double curbLane = Math.Max((one[1] + next[1]) / 2 - LaneW / 2, 0);
+                            roomy = Math.Max(roomy, (TurnRadius + curbLane) / Math.Tan(between / 2));
+                        }
+                        comfort[i] = Math.Min(roomy, MostComfort) - radius[i];
+                        if (comfort[i] > 0) radius[i] += comfort[i];
+                        else comfort[i] = 0;
+                    }
                 }
                 world.Nodes.Add(new Node { Id = i, Pos = nodePos[i], Hub = nodePos[i], Radius = radius[i], DefaultMode = nodeMode[i], DeadEnd = ends == 1 && deadEnds.Contains(i) });
                 extent = Math.Max(extent, Math.Max(Math.Abs(nodePos[i].X), Math.Abs(nodePos[i].Y)));
@@ -378,11 +427,39 @@ namespace Traffic.Sim
                     }
                     length += Geo.Hypot(nodePos[r.B].X + r.OffB.X - last.X, nodePos[r.B].Y + r.OffB.Y - last.Y);
                     double over = radius[r.A] + radius[r.B] + r.Between + 0.5 - length;
+                    // Room that is only for comfort goes first: a road that was long enough before intersections were given it still is.
+                    if (over > 0 && comfort[r.A] + comfort[r.B] > 0)
+                    {
+                        double part = Math.Min(over / (comfort[r.A] + comfort[r.B]), 1);
+                        foreach (int end in new[] { r.A, r.B })
+                        {
+                            radius[end] -= part * comfort[end];
+                            comfort[end] -= part * comfort[end];
+                        }
+                        over = radius[r.A] + radius[r.B] + r.Between + 0.5 - length;
+                    }
                     double give = (soft[r.A] ? Math.Max(radius[r.A] - SoftRadius, 0) : 0) + (soft[r.B] ? Math.Max(radius[r.B] - SoftRadius, 0) : 0);
                     if (over <= 0 || give <= 0) continue;
                     double share = Math.Min(over / give, 1);
                     if (soft[r.A]) radius[r.A] -= share * Math.Max(radius[r.A] - SoftRadius, 0);
                     if (soft[r.B]) radius[r.B] -= share * Math.Max(radius[r.B] - SoftRadius, 0);
+                }
+            }
+            // The same where two intersections with no road between them would overlap.
+            for (int i = 0; i < nodePos.Count; i++)
+            {
+                if (comfort[i] <= 0) continue;
+                for (int k = 0; k < nodePos.Count; k++)
+                {
+                    if (k == i || EndsAt(k) < 2) continue;
+                    double lack = radius[i] + radius[k] + 0.5 - Geo.Hypot(nodePos[i].X - nodePos[k].X, nodePos[i].Y - nodePos[k].Y);
+                    if (lack <= 0 || comfort[i] + comfort[k] <= 0) continue;
+                    double part = Math.Min(lack / (comfort[i] + comfort[k]), 1);
+                    foreach (int end in new[] { i, k })
+                    {
+                        radius[end] -= part * comfort[end];
+                        comfort[end] -= part * comfort[end];
+                    }
                 }
             }
             for (int i = 0; i < nodePos.Count; i++) world.Nodes[i].Radius = radius[i];
@@ -429,14 +506,19 @@ namespace Traffic.Sim
                 // A straight road runs node to node. A curved one leaves a in the direction its via
                 // points start out in, and arrives at b in the direction they end in.
                 Vec[] via = r.Via;
+                // At a junction where nobody stops (a way on to a roundabout) a traced road keeps to its own line right
+                // up to the junction, and crosses it heading the way that line runs, not straight at its middle. The
+                // ring of a roundabout is then round all the way: it used to be flattened wherever a road joined it.
+                bool flowsA = r.Traced && !r.OwnA && nodeMode[r.A] == JunctionMode.Free && !rampAt[r.A] && EndsAt(r.A) > 2;
+                bool flowsB = r.Traced && !r.OwnB && nodeMode[r.B] == JunctionMode.Free && !rampAt[r.B] && EndsAt(r.B) > 2;
                 if (r.Traced)
                 {
                     // Keep only the part of the trace that lies clear of both intersections.
                     var kept = new List<Vec>();
                     foreach (Vec v in via)
                     {
-                        bool clearOfA = r.OwnA || Geo.Hypot(v.X - a.X, v.Y - a.Y) > radius[r.A] + 3;
-                        bool clearOfB = r.OwnB || Geo.Hypot(v.X - b.X, v.Y - b.Y) > radius[r.B] + 3;
+                        bool clearOfA = r.OwnA || Geo.Hypot(v.X - a.X, v.Y - a.Y) > radius[r.A] + (flowsA ? 0.6 : 3);
+                        bool clearOfB = r.OwnB || Geo.Hypot(v.X - b.X, v.Y - b.Y) > radius[r.B] + (flowsB ? 0.6 : 3);
                         if (clearOfA && clearOfB) kept.Add(v);
                     }
                     via = kept.ToArray();
@@ -444,16 +526,49 @@ namespace Traffic.Sim
                 int m = via.Length;
                 // A traced road aims straight from each node at the nearest point kept; any other
                 // curved road sets its own direction with its first and last two points.
-                bool ownA = m >= 2 && (!r.Traced || r.OwnA), ownB = m >= 2 && (!r.Traced || r.OwnB);
+                flowsA &= m >= 2;
+                flowsB &= m >= 2;
+                bool ownA = m >= 2 && (!r.Traced || r.OwnA || flowsA), ownB = m >= 2 && (!r.Traced || r.OwnB || flowsB);
                 Vec from0 = ownA ? via[0] : a, from1 = ownA ? via[1] : m >= 1 ? via[0] : b;
                 Vec to0 = ownB ? via[m - 2] : m >= 1 ? via[m - 1] : a, to1 = ownB ? via[m - 1] : b;
                 double la = Geo.Hypot(from1.X - from0.X, from1.Y - from0.Y);
                 double lb = Geo.Hypot(to1.X - to0.X, to1.Y - to0.Y);
                 double ax = (from1.X - from0.X) / la, ay = (from1.Y - from0.Y) / la;
                 double bx = (to1.X - to0.X) / lb, by = (to1.Y - to0.Y) / lb;
+                // Where a road keeps to its own line into a junction, that line is carried back from its first points to
+                // the edge of the junction on the curve those points are on, so it arrives heading as the curve does there.
+                Vec mouthA = a, mouthB = b;
+                if (flowsA)
+                {
+                    double h;
+                    mouthA = CarryBack(via[0], via[1], m >= 3 ? via[2] : via[1], Math.Max(Geo.Hypot(via[0].X - a.X, via[0].Y - a.Y) - radius[r.A], 0.3), out h);
+                    ax = Math.Cos(h);
+                    ay = Math.Sin(h);
+                }
+                if (flowsB)
+                {
+                    double h;
+                    mouthB = CarryBack(via[m - 1], via[m - 2], m >= 3 ? via[m - 3] : via[m - 2], Math.Max(Geo.Hypot(via[m - 1].X - b.X, via[m - 1].Y - b.Y) - radius[r.B], 0.3), out h);
+                    bx = -Math.Cos(h);
+                    by = -Math.Sin(h);
+                }
                 var line = new List<Vec> { new Vec(a.X + ax * radius[r.A] + ay * r.ShiftA, a.Y + ay * radius[r.A] - ax * r.ShiftA) };
                 line.AddRange(via);
                 line.Add(new Vec(b.X - bx * radius[r.B] + by * r.ShiftB, b.Y - by * radius[r.B] - bx * r.ShiftB));
+                // Such an end starts where its own line comes to the edge of the junction, which is a little to one side of straight out.
+                if (flowsA) line[0] = mouthA;
+                if (flowsB) line[line.Count - 1] = mouthB;
+                // A traced road sets off straight out from each intersection and then picks up its own line. Where that
+                // line is a curve the two met at a corner: slight, but there was one each side of every way on to a
+                // roundabout, and the ring came out as a square with its corners rounded. The first few meters now
+                // ease from the one heading to the other.
+                if (r.Traced && !r.OwnA && !flowsA) EaseIn(line, ax, ay);
+                if (r.Traced && !r.OwnB && !flowsB)
+                {
+                    line.Reverse();
+                    EaseIn(line, -bx, -by);
+                    line.Reverse();
+                }
                 // Resample to about a meter between points.
                 var path = new LanePath(line);
                 if (path.Length < r.Between - 1e-6) throw new InvalidOperationException("Two intersections are too close together for the road between them.");
@@ -714,6 +829,54 @@ namespace Traffic.Sim
         }
 
         /// <summary>How many road ends meet at a node. A loop that starts and ends there counts twice.</summary>
+        /// <summary>
+        /// Round off the corner where a road's line, which sets off from its first point heading a given way,
+        /// picks up the curve it then follows: the points of its first few meters are moved on to a smooth
+        /// curve from the one to the other. A line that is straight there already is left exactly as it was.
+        /// </summary>
+        /// <summary>
+        /// Carry a line back from its first point, p0, by a given distance, along the curve its first three points
+        /// are on (p0, p1, p2, in the order the line runs). Returns the point reached and the heading of the line
+        /// there, in the direction the line runs.
+        /// </summary>
+        private static Vec CarryBack(Vec p0, Vec p1, Vec p2, double back, out double heading)
+        {
+            double first = Math.Atan2(p1.Y - p0.Y, p1.X - p0.X), step = Geo.Hypot(p1.X - p0.X, p1.Y - p0.Y);
+            // How much the line turns from one point to the next; none if there are only two points to go by.
+            double turn = Geo.Hypot(p2.X - p1.X, p2.Y - p1.Y) < 1e-6 ? 0 : Wrap(Math.Atan2(p2.Y - p1.Y, p2.X - p1.X) - first);
+            double perMeter = step > 1e-6 ? turn / step : 0;
+            // The heading at p0 is half a step short of the heading from p0 to p1, and it goes on turning at the same rate behind p0.
+            double at = first - perMeter * step / 2;
+            heading = at - perMeter * back;
+            double mid = at - perMeter * back / 2;
+            return new Vec(p0.X - Math.Cos(mid) * back, p0.Y - Math.Sin(mid) * back);
+        }
+
+        private static void EaseIn(List<Vec> line, double hx, double hy)
+        {
+            const double over = 16;
+            // The point to ease to: the first one that far along, with a point after it to say which way the line runs there.
+            double along = 0;
+            int to = -1;
+            for (int i = 1; i + 1 < line.Count; i++)
+            {
+                along += Geo.Hypot(line[i].X - line[i - 1].X, line[i].Y - line[i - 1].Y);
+                if (along < over) continue;
+                to = i;
+                break;
+            }
+            if (to < 2) return;
+            var from = new PathPose { X = line[0].X, Y = line[0].Y, H = Math.Atan2(hy, hx) };
+            var onward = new PathPose { X = line[to].X, Y = line[to].Y, H = Math.Atan2(line[to + 1].Y - line[to].Y, line[to + 1].X - line[to].X) };
+            double bend = Math.Abs(Wrap(onward.H - from.H));
+            // Nothing to ease on a straight line, and nothing sensible to do with a hairpin.
+            if (bend < 0.03 || bend > 1.2) return;
+            double chord = Geo.Hypot(onward.X - from.X, onward.Y - from.Y);
+            Vec[] curve = Geo.Bezier(from, onward, chord / 3, Math.Max(4, (int)Math.Ceiling(chord / 2)));
+            line.RemoveRange(1, to - 1);
+            for (int k = curve.Length - 2; k >= 1; k--) line.Insert(1, curve[k]);
+        }
+
         private int EndsAt(int node)
         {
             // Counted once for all the nodes, and again only if a road has been added since: asking the roads
@@ -1263,7 +1426,15 @@ namespace Traffic.Sim
                 }
                 else pts.AddRange(Geo.Bezier(a, b, chord * 0.4));
             }
-            else pts.AddRange(Geo.Bezier(a, b, 0.5523 * chord / Math.Sqrt(2)));
+            else
+            {
+                // As near a part of a circle as a curve of this kind comes: its handles are the length that fits the
+                // angle it turns through. They were the length for a square turn whatever the angle, which pinched a
+                // sharper turn in its middle and let a slighter one wander. A square turn is left exactly as it was.
+                double bend = Math.Abs(Wrap(b.H - a.H));
+                double reach = Math.Abs(bend - Math.PI / 2) < 0.02 || bend > 3 ? 0.5523 * chord / Math.Sqrt(2) : 4.0 / 3 * Math.Tan(bend / 4) * chord / (2 * Math.Sin(bend / 2));
+                pts.AddRange(Geo.Bezier(a, b, reach));
+            }
 
             var path = new LanePath(pts);
             var lane = new Lane

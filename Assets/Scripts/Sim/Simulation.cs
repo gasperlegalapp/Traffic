@@ -350,7 +350,9 @@ namespace Traffic.Sim
             for (int i = 0; i < Lanes.Count; i++)
             {
                 laneCars[i] = new List<Entry>();
-                minRad[i] = Lanes[i].Path.MinRadius();
+                // A path through a junction is a smooth curve, sampled as it was drawn: its tightest turn is measured from
+                // point to point. (A road's line is measured over a few meters, for the reason given in LanePath.)
+                minRad[i] = Lanes[i].Kind == LaneKind.Connector ? Lanes[i].Path.TightestTurn() : Lanes[i].Path.MinRadius();
             }
             foreach (Node node in world.Nodes)
             {
@@ -1277,7 +1279,32 @@ namespace Traffic.Sim
             bool atSign = outside && Junctions[conn.Node].SignAt(conn.FromArm) != Sign.None;
             foreach (var cz in conn.Conflicts)
             {
-                if (myFront > cz.SIn) continue;
+                if (myFront > cz.SIn)
+                {
+                    // Already nosing into the stretch the two paths share. If someone on the other path is further into it,
+                    // they are physically in the way: hold here until they have gone. (A driver who had braked hard for a car
+                    // turning across, and ended up with the nose just inside, used to count the matter as settled and
+                    // pull away again, into its side.)
+                    if (u - half < cz.SOut)
+                    {
+                        double mine = myFront - cz.SIn;
+                        bool hold = false;
+                        foreach (var e in laneCars[cz.Foe])
+                        {
+                            if (e.Car == car) continue;
+                            double theirs = e.S + e.Car.Len / 2 - cz.FoeIn;
+                            if (theirs <= 0 || e.S - e.Car.Len / 2 >= cz.FoeOut) continue;
+                            if (theirs > mine || (theirs == mine && e.Car.Id < car.Id)) hold = true;
+                        }
+                        if (hold && (!found || 0.2 < stopDist))
+                        {
+                            stopDist = 0.2;
+                            stopKind = Binding.Yield;
+                            found = true;
+                        }
+                    }
+                    continue;
+                }
                 double dIn = cz.SIn - myFront;
                 if (dIn > 60) continue;
                 double tIn = DriverModel.TravelTime(dIn, car.V, d.A, vc);
@@ -1345,7 +1372,12 @@ namespace Traffic.Sim
                     if (tIn - margin < fOut && fIn < tOut + margin + room)
                     {
                         double fr = Rank(foe, foeConn, uf);
-                        if (fr > myRank || (fr == myRank && (fIn < tIn || (fIn == tIn && foe.Id < car.Id))))
+                        // Whoever has the right of way, nobody who is standing or creeping pulls out in front of a car that
+                        // is too close to stop. (A left turn waiting in the middle is clearing the box the moment its light
+                        // goes yellow, and used to set off across a car that was going through on that yellow.)
+                        double toZone = cz.FoeIn - fFront;
+                        bool cannotStop = car.V < 3 && foe.V > 4 && toZone > 0 && toZone < foe.V * 0.6 + foe.V * foe.V / (2 * 4.5);
+                        if (fr > myRank || cannotStop || (fr == myRank && (fIn < tIn || (fIn == tIn && foe.Id < car.Id))))
                         {
                             wait = true;
                             blocked |= sitting;
@@ -1603,11 +1635,17 @@ namespace Traffic.Sim
             return false;
         }
 
+        /// <summary>How far past the end of a lane the tail of a car on another way through the junction still blocks the lane behind it, in meters.</summary>
+        private const double MouthDepth = 3;
+
         private Neighbor LeaderIn(Lane t, double s, Car self)
         {
             foreach (var e in laneCars[t.Id])
             {
-                if (e.Car == self || e.S <= s) continue;
+                // A car exactly alongside counts as ahead. It used to count as neither ahead nor behind, so that of two cars
+                // standing side by side at the same stop line (which puts them at the very same distance along) one could
+                // move over on top of the other.
+                if (e.Car == self || e.S < s) continue;
                 return new Neighbor { Car = e.Car, Gap = e.S - e.Car.Len / 2 - (s + self.Len / 2) };
             }
             // Nobody ahead in this lane: look on through the junction at its end, and into the road
@@ -1616,9 +1654,30 @@ namespace Traffic.Sim
             int nextId = -1;
             if (t.Kind == LaneKind.Connector) nextId = t.Next;
             else if (t.Connectors != null) nextId = t.ConnectorFor(self.Turn);
-            if (nextId < 0) return null;
+            // Whoever has only just set off from the end of this lane on some other way through the junction is still in
+            // its mouth, and as much in the way as a car in the lane. (A car moved over behind a left turn that had crept
+            // a foot past the stop line, took the lane for empty, and ran into the back of it.)
+            Neighbor inMouth = null;
+            if (t.Kind == LaneKind.Road && t.Connectors != null)
+            {
+                foreach (int way in t.Connectors)
+                {
+                    if (way < 0 || way == nextId) continue;
+                    Entry? there = FirstIn(way, self);
+                    if (!there.HasValue) continue;
+                    double rear = there.Value.S - there.Value.Car.Len / 2;
+                    if (rear > MouthDepth) continue;
+                    if (inMouth == null || toEnd + rear < inMouth.Gap) inMouth = new Neighbor { Car = there.Value.Car, Gap = toEnd + rear };
+                }
+            }
+            if (nextId < 0) return inMouth;
             Entry? first = FirstIn(nextId, self);
-            if (first.HasValue) return new Neighbor { Car = first.Value.Car, Gap = toEnd + first.Value.S - first.Value.Car.Len / 2 };
+            if (first.HasValue)
+            {
+                var ahead = new Neighbor { Car = first.Value.Car, Gap = toEnd + first.Value.S - first.Value.Car.Len / 2 };
+                return inMouth != null && inMouth.Gap < ahead.Gap ? inMouth : ahead;
+            }
+            if (inMouth != null) return inMouth;
             Lane next = Lanes[nextId];
             if (next.Kind != LaneKind.Connector || toEnd + next.Length > 160) return null;
             first = FirstIn(next.Next, self);

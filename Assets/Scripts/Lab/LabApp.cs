@@ -190,6 +190,8 @@ namespace Traffic.Lab
             double reach = OwnMapHalf;
             foreach (Vec n in drawing.Nodes) reach = System.Math.Max(reach, System.Math.Ceiling(System.Math.Max(System.Math.Abs(n.X), System.Math.Abs(n.Y)) / 100) * 100);
             if (reach > OwnMapHalf) drawing = EditableMap.Parse(saved, reach);
+            // A drawing from before roads were joined lane for lane of their own accord has them joined now, once.
+            if (drawing.TieLoose()) SaveDrawing();
             building = true;
             StopDrawing();
             RebuildDrawing(false);
@@ -779,7 +781,8 @@ namespace Traffic.Lab
             {
                 owed += Mathf.Min(Time.unscaledDeltaTime, 0.1f) * (building ? 1 : speed);
                 int steps = 0;
-                while (owed >= Simulation.Dt && steps < 24)
+                // Enough steps for ten times speed even when a frame has taken a tenth of a second.
+                while (owed >= Simulation.Dt && steps < 32)
                 {
                     Sim.Step();
                     owed -= Simulation.Dt;

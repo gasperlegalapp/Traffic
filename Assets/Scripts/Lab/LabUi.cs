@@ -14,7 +14,8 @@ namespace Traffic.Lab
     {
         private static readonly string[] SliderNames = { "Reaction time", "Speed", "Following gap", "Aggression", "Politeness", "Obeys lights and signs", "Weaving between lanes", "Swerving (drunk)", "Looking away (phone)", "Camping in the left lane" };
         private static readonly string[] StateNames = { "CRUISE", "FOLLOW", "BRAKE", "STOPPING", "WAIT", "YIELD", "LETTING IN", "MERGE", "LANE CHANGE", "STARTLED", "CRASH", "SCARED", "WARY", "LOOKING AWAY", "RUBBERNECKING" };
-        private static readonly float[] Speeds = { 0.25f, 1, 2, 4 };
+        // The player asked for these four: as it happens, and three ways of hurrying it along. (Slow motion, a quarter speed, made way for the last.)
+        private static readonly float[] Speeds = { 1, 2, 4, 10 };
 
         private static readonly Color Accent = MeshKit.Hex(0x5ee0c0);
         private static readonly Color Dim = MeshKit.Hex(0x8d9aa3);
@@ -1161,6 +1162,12 @@ namespace Traffic.Lab
                     }
                     else if ((e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey) && Buildable) later = () => SetBuilding(true);
                     else if (e.keyCode == KeyCode.Space) paused = !paused;
+                    else if (e.keyCode >= KeyCode.Alpha1 && e.keyCode <= KeyCode.Alpha4 && !(e.control || e.command || e.alt))
+                    {
+                        // The number keys pick how fast time runs, in the order of the buttons.
+                        speed = Speeds[e.keyCode - KeyCode.Alpha1];
+                        paused = false;
+                    }
                     else if (e.keyCode == KeyCode.K) SetNight(!night);
                     else if (e.keyCode == KeyCode.Period)
                     {

@@ -152,7 +152,7 @@ internal static class Program
             ("Moving, pointing at the move tool", d => { d.Building = true; d.Tool = 3; d.CanUndo = true; d.Hint = "Drag a point to move it. Drag the middle of a road to bend it, or pull it back straight."; }, DockKind.Tool, 3),
             ("Bulldozing", d => { d.Building = true; d.Tool = 1; d.Hint = "Click a road to remove it."; }, DockKind.Tool, 1),
             ("The signs tool, and its card: left to the game, with a stop sign on this street, and on a road with no intersection ahead", d => { d.Building = true; d.Tool = 5; d.CanUndo = true; d.Hint = "Choose what runs the intersection ahead, or post a speed limit, with the card. Click another lane to pick it."; }, DockKind.None, 0),
-            ("Driving on your own map", d => { d.Rate = 1; }, DockKind.Build, 0),
+            ("Driving on your own map", d => { d.Rate = 0; }, DockKind.Build, 0),
             ("Driving, paused, on a built-in map", d => { d.OwnMap = false; d.Paused = true; d.Rate = 2; }, DockKind.Pause, 0),
         };
         for (int i = 0; i < states.Length; i++)

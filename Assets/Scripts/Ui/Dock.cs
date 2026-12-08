@@ -73,7 +73,7 @@ namespace Traffic.Ui
         /// <summary>The Drive button is the loud one: road-paint yellow.</summary>
         public const uint Go = 0xFFFFC832, GoHot = 0xFFFFD866;
 
-        public static readonly string[] RateNames = { "1/4x", "1x", "2x", "4x" };
+        public static readonly string[] RateNames = { "1x", "2x", "4x", "10x" };
         /// <summary>The shapes a road can be drawn in, by the name of their icon, in the order the tray shows them.</summary>
         public static readonly string[] ShapeNames = { "straight", "curve", "roundabout" };
         /// <summary>The kinds of road in the tray, in order. Roads under the same heading sit together, in two rows.</summary>
@@ -660,7 +660,7 @@ namespace Traffic.Ui
                     break;
                 case DockKind.Rate:
                     title = RateNames[item.Index] + " speed";
-                    body = item.Index == 1 ? "Time runs as it does on the street." : item.Index == 0 ? "Slow motion, to watch one driver closely." : "Time runs faster.";
+                    body = (item.Index == 0 ? "Time runs as it does on the street." : item.Index == 3 ? "Ten times as fast: an hour of traffic in six minutes." : "Time runs faster.") + "\nKey " + (item.Index + 1) + ".";
                     break;
                 case DockKind.Shape:
                     title = item.Index == 0 ? "Straight" : item.Index == 1 ? "Curve" : "Roundabout";

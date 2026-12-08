@@ -57,12 +57,33 @@ namespace Traffic.Sim
             Length = Cum[n - 1];
             Rad = new double[n];
             for (int i = 0; i < n; i++) Rad[i] = double.PositiveInfinity;
-            for (int i = 1; i < n - 1; i++) Rad[i] = Geo.Circumradius(Pts[i - 1], Pts[i], Pts[i + 1]);
+            // The radius at each point is measured over a few meters of path either side of it, not from the
+            // points next to it. A curve arrives here as short straight chords cut up again into shorter steps, so
+            // measured point to point it is straight along each chord and far too tight at each joint: a bend of
+            // 15 m read as one of 5 m, and drivers, who slow for the radius, all but stopped for it.
+            int lo = 0, hi = 0;
+            for (int i = 1; i < n - 1; i++)
+            {
+                double back = Math.Max(0, Cum[i] - RadiusSpan), ahead = Math.Min(Length, Cum[i] + RadiusSpan);
+                while (lo + 2 < n && Cum[lo + 1] <= back) lo++;
+                while (hi + 2 < n && Cum[hi + 1] < ahead) hi++;
+                Rad[i] = Geo.Circumradius(Between(lo, back), Pts[i], Between(hi, ahead));
+            }
             if (n > 2)
             {
                 Rad[0] = Rad[1];
                 Rad[n - 1] = Rad[n - 2];
             }
+        }
+
+        /// <summary>How far along the path either side of a point its turn radius is measured over, in meters: a little more than the length of a car, and more than the longest straight step a curve is laid in.</summary>
+        public const double RadiusSpan = 5;
+
+        /// <summary>The point at distance s along the path, given the segment [i, i+1] it lies on.</summary>
+        private Vec Between(int i, double s)
+        {
+            double len = Cum[i + 1] - Cum[i], t = len > 0 ? (s - Cum[i]) / len : 0;
+            return new Vec(Pts[i].X + (Pts[i + 1].X - Pts[i].X) * t, Pts[i].Y + (Pts[i + 1].Y - Pts[i].Y) * t);
         }
 
         /// <summary>Index i of the segment [i, i+1] that contains distance s.</summary>
@@ -97,6 +118,14 @@ namespace Traffic.Sim
         {
             int i = Segment(s);
             return Math.Min(Rad[i], Rad[i + 1]);
+        }
+
+        /// <summary>The tightest turn anywhere along the path, measured from each point to the points next to it: right for a path whose points lie on a smooth curve.</summary>
+        public double TightestTurn()
+        {
+            double r = double.PositiveInfinity;
+            for (int i = 1; i < Pts.Length - 1; i++) r = Math.Min(r, Geo.Circumradius(Pts[i - 1], Pts[i], Pts[i + 1]));
+            return r;
         }
 
         public double MinRadius()

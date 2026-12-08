@@ -662,6 +662,14 @@ namespace Traffic.Sim
                 EditableMap attempt = Clone();
                 // Make sure the result can actually be built before accepting it.
                 string problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
+                if (problem != null && attempt.tiedOfItsOwn)
+                {
+                    // Joining lanes nobody asked to have joined must never be why a road cannot be built: do without.
+                    attempt = Clone();
+                    attempt.NoTiesOfItsOwn = true;
+                    problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
+                    attempt.NoTiesOfItsOwn = false;
+                }
                 if (problem == null)
                 {
                     work = attempt;
@@ -1398,9 +1406,16 @@ namespace Traffic.Sim
                     }
                     // Where roads are being built on from the lanes of another, the lanes not yet built on show as open: that is
                     // work in hand, not a mistake.
-                    if (SplitAt(node) != null)
+                    SplitJoin split = SplitAt(node);
+                    if (split != null)
                     {
                         found[node] = true;
+                        // But a two-way road with only roads coming in to it has traffic of its own arriving with no way on,
+                        // and that is ringed like any other. (The player called the ring helpful: "it tells you there's a problem".)
+                        if (!split.Trunk.Type.OneWay && !split.Branches.Exists(b => b.Out))
+                        {
+                            faults.Add(new Fault { At = Nodes[node], What = "Traffic arriving here has nowhere to go: no road leads away. A one-way road runs the way it was drawn." });
+                        }
                         continue;
                     }
                     bool brings = !s.Type.OneWay || s.B == node, takes = !s.Type.OneWay || s.A == node;
@@ -1789,6 +1804,12 @@ namespace Traffic.Sim
             // that is still open: better that than undoing the others' places and putting up a traffic light.
             if (head.A == a && head.LaneAtA == 0) TakeOpenLane(head, a);
             if (tail.B == b && tail.LaneAtB == 0) TakeOpenLane(tail, b);
+            // And where nothing was picked at all, roads that plainly carry on lane for lane are joined that way.
+            if (!NoTiesOfItsOwn)
+            {
+                tiedOfItsOwn |= TieOfItsOwn(a, head);
+                tiedOfItsOwn |= TieOfItsOwn(b, tail);
+            }
             Uncross(a);
             Uncross(b);
             // A piece that carries on from a road with a speed limit of its own posted is under the same limit.
@@ -1972,6 +1993,17 @@ namespace Traffic.Sim
             s.Type = type;
             if (type.OneWay) s.Extras.RemoveAll(x => !x.Forward);
             work.CleanTies();
+            // The road it has become may carry on lane for lane from its neighbors where the old one did not.
+            bool joined = work.TieOfItsOwn(s.A, s);
+            joined |= work.TieOfItsOwn(s.B, s);
+            if (joined && !work.Builds())
+            {
+                work = Clone();
+                s = work.Segments[seg];
+                s.Type = type;
+                if (type.OneWay) s.Extras.RemoveAll(x => !x.Forward);
+                work.CleanTies();
+            }
             if (s.Curved && TightestRadius(work.Trace(s)) < type.MinRadius) return "Its curve is too tight for that kind of road.";
             string problem = work.NodeProblem(s.A) ?? work.NodeProblem(s.B) ?? work.Unbuildable(this, "There is not room for that kind of road there.");
             if (problem != null) return problem;
@@ -2346,6 +2378,8 @@ namespace Traffic.Sim
         public const double MergeAngle = 50 * Math.PI / 180;
         /// <summary>The slight angle a ramp keeps to the road where it meets it.</summary>
         private const double RampTilt = 0.14;
+        /// <summary>The largest circle a ramp is brought round to its road on, in meters of radius.</summary>
+        private const double MostRampCircle = 150;
 
         /// <summary>The merge or exit at a point, if the roads there make one.</summary>
         private Join JoinAt(int node)
@@ -2388,37 +2422,139 @@ namespace Traffic.Sim
         /// not at the middle of it. The trace is given running toward the join. Returns the
         /// trace to build (stopping just short of the join) and the sideways shift to build it with.
         /// </summary>
-        private static Vec[] BesideTheRoad(Vec[] trace, Vec node, Join join, double rampWidth, out double shift)
+        private static Vec[] BesideTheRoad(Vec[] trace, Vec node, Join join, double rampWidth, bool ownLane, out double shift)
         {
-            double tilt = RampTilt, r = NetworkBuilder.FreeRadius;
-            double side = join.Edge + rampWidth / 2;
-            shift = (side - r * Math.Sin(tilt)) / Math.Cos(tilt);
+            double r = NetworkBuilder.FreeRadius, total = LengthOf(trace);
             // Along the road and to its right, as seen by the traffic the ramp joins.
             Vec h = join.Along, right = new Vec(h.Y, -h.X);
-            // A merge arrives a little before the join, heading slightly in; an exit is the same thing seen backward.
-            double back = join.Merge ? 1 : -1;
+            // A merge arrives a little before the join, heading in; an exit is the same thing seen backward.
+            double back = join.Merge ? 1 : -1, level = Math.Atan2(h.Y, h.X) + (join.Merge ? 0 : Math.PI);
+            // Where the ramp meets the road, and heading which way, is worked out so that the whole of it is one curve:
+            // from the ramp's own line, as drawn, round to the lane it joins (or out of the lane it leaves), on one
+            // circle. The road and the ramp's line are two straight lines; the circle touches both, and is as big
+            // as will have brought the ramp into its lane by the far side of the junction. The ramp ends where that
+            // circle comes to the edge of the junction, heading as the circle does there, and the short way across
+            // the junction is the rest of the same circle. It used to meet the road a whole lane out to the side and
+            // almost alongside, whatever its angle: traffic swerved over a lane in a few meters, straightened up, and
+            // only then turned, and the ramp swung out past its own line and back.
+            double out_ = PoseAlong(trace, Math.Max(total - 30, total * 0.5)).H - level;
+            double steep = Math.Abs(Math.Atan2(Math.Sin(out_), Math.Cos(out_)));
+            // The middle of the lane the ramp's traffic joins or leaves, from the middle of the road.
+            double lane = Math.Max(join.Edge - NetworkBuilder.LaneW / 2, 0);
+            double tilt = RampTilt, side = join.Edge + rampWidth / 2;
+            // (Not where the road has a lane of the ramp's own beside it, added with the lane tool: the ramp then runs
+            // straight out of that lane, or into it, and meets the road beside the rest as it always has.)
+            if (steep > 0.2 && steep < 1.3 && !ownLane && rampWidth < NetworkBuilder.LaneW * 1.5)
+            {
+                double meets = lane / Math.Tan(steep);
+                double circle = Math.Min((r + meets) / Math.Tan(steep / 2), MostRampCircle);
+                // Where the circle touches the lane, along the road from the junction's middle; never beyond the junction's far side.
+                double touches = circle * Math.Tan(steep / 2) - meets;
+                // The heading at which the circle is the junction's radius short of its middle, measured along that heading.
+                Func<double, double> short_ = a => touches * Math.Cos(a) - (lane + circle) * Math.Sin(a) + r;
+                if (short_(steep) >= 0)
+                {
+                    // The circle is all inside the junction: the ramp comes straight in along its own line.
+                    tilt = steep;
+                    side = r * Math.Sin(steep);
+                }
+                else if (short_(RampTilt) > 0)
+                {
+                    double lo = RampTilt, hi = steep;
+                    for (int k = 0; k < 40; k++)
+                    {
+                        double mid = (lo + hi) / 2;
+                        if (short_(mid) > 0) lo = mid;
+                        else hi = mid;
+                    }
+                    tilt = (lo + hi) / 2;
+                    side = lane + circle * (1 - Math.Cos(tilt));
+                }
+            }
+            // Whatever the circle says, a vehicle waiting at the end of the ramp for its gap must stand clear of the
+            // traffic going by in the lane beside it: clear by its own corner, turned as it is, of a truck in that lane.
+            // (A ramp that came in at a slight angle on a wide circle ended half in the lane, and what waited there was hit.)
+            side = Math.Max(side, join.Edge + 2.5 * Math.Sin(tilt) + 1.15 * Math.Cos(tilt) - 0.38);
+            shift = (side - r * Math.Sin(tilt)) / Math.Cos(tilt);
             double along = (-r * Math.Cos(tilt) + shift * Math.Sin(tilt)) * back;
             var end = new Vec(node.X + h.X * along + right.X * side, node.Y + h.Y * along + right.Y * side);
-            double heading = Math.Atan2(h.Y, h.X) + tilt * back + (join.Merge ? 0 : Math.PI);
+            double heading = level + tilt * back;
+            // The last few meters run straight in, so that the ramp meets the road heading exactly as planned.
+            const double lead = 1.2, shy = 0.6;
+            var finish = new PathPose { X = end.X - Math.Cos(heading) * lead, Y = end.Y - Math.Sin(heading) * lead, H = heading };
 
-            // Keep the ramp as drawn up to a point some way back, then sweep in to the new end.
-            double total = LengthOf(trace), from = total - Math.Min(70, total * 0.55), run = 0;
+            // Keep the ramp as drawn up to a point some way back, then sweep in to the new end. How far back is
+            // whatever makes the sweep the gentlest single curve: one that turns one way only, as wide as may be.
+            double most = Math.Min(90, total * 0.6), bestFrom = total - Math.Min(70, total * 0.55), bestScore = double.MaxValue;
+            for (double d = 12; d <= most + 1e-6; d += 6)
+            {
+                double wander, tightest;
+                Sweep(PoseAlong(trace, total - d), finish, out wander, out tightest);
+                // First of all a curve that turns one way only; among those, the widest.
+                double score = Math.Floor(wander / 0.02) * 1000 - Math.Min(tightest, 150);
+                if (score >= bestScore) continue;
+                bestScore = score;
+                bestFrom = total - d;
+            }
+            double run = 0;
             var path = new List<Vec>();
-            int cut = 0;
-            for (int i = 0; i + 1 < trace.Length && run + Dist(trace[i], trace[i + 1]) < from; i++)
+            for (int i = 0; i + 1 < trace.Length && run + Dist(trace[i], trace[i + 1]) < bestFrom; i++)
             {
                 run += Dist(trace[i], trace[i + 1]);
                 path.Add(trace[i]);
-                cut = i + 1;
             }
-            Vec before = trace[Math.Max(cut - 1, 0)], at = trace[cut];
-            if (cut == 0) before = new Vec(at.X - (trace[1].X - at.X), at.Y - (trace[1].Y - at.Y));
-            var start = new PathPose { X = at.X, Y = at.Y, H = Math.Atan2(at.Y - before.Y, at.X - before.X) };
-            var finish = new PathPose { X = end.X, Y = end.Y, H = heading };
-            Vec[] sweep = Geo.Bezier(start, finish, Dist(at, end) * 0.4, 24);
+            double unused, unused2;
+            Vec[] sweep = Sweep(PoseAlong(trace, bestFrom), finish, out unused, out unused2);
+            foreach (Vec p in sweep) if (path.Count == 0 || Dist(path[path.Count - 1], p) > 0.05) path.Add(p);
             // Stop a little short: the builder adds the last point itself, from the shift.
-            foreach (Vec p in sweep) if (Dist(p, end) > 2) path.Add(p);
+            path.Add(new Vec(end.X - Math.Cos(heading) * shy, end.Y - Math.Sin(heading) * shy));
             return path.ToArray();
+        }
+
+        /// <summary>
+        /// Whether the road a ramp joins or leaves has an added lane there for the ramp alone: one that starts where
+        /// the ramp merges in, or runs up to where it leaves (see WithExtras).
+        /// </summary>
+        private bool HasOwnLane(Join join, Vec at)
+        {
+            EditSegment beside = join.Merge ? join.Down : join.Up;
+            if (beside == null) return false;
+            int node = Nodes.FindIndex(n => Dist(n, at) < 1e-6);
+            // The end of the piece that is at the junction, as a share of the way along it, and which way its traffic runs there.
+            bool atB = beside.B == node, forward = join.Merge ? !atB : atB;
+            // "There" as WithExtras counts it: within reach of the junction, which takes up the last of the road itself.
+            double near = (LaneEndSnap + JunctionRoom) / Math.Max(LengthOf(Trace(beside)), 1);
+            foreach (ExtraLane x in beside.Extras)
+            {
+                if (x.Forward != forward) continue;
+                if (atB ? x.To > 1 - near : x.From < near) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A smooth curve from one place and heading to another, as near part of a circle as it can be; with how
+        /// much it turns back on itself along the way (0 for a curve that only ever turns one way) and its
+        /// tightest radius.
+        /// </summary>
+        private static Vec[] Sweep(PathPose from, PathPose to, out double wander, out double tightest)
+        {
+            double chord = Dist(from.Point, to.Point);
+            double bend = Math.Abs(Math.Atan2(Math.Sin(to.H - from.H), Math.Cos(to.H - from.H)));
+            double reach = bend < 0.05 ? chord * 0.4 : Geo.Clamp(4.0 / 3 * Math.Tan(bend / 4) * chord / (2 * Math.Sin(bend / 2)), chord * 0.25, chord * 0.6);
+            Vec[] pts = Geo.Bezier(from, to, reach, Math.Max(12, (int)Math.Ceiling(chord / 2)));
+            double turned = 0, net = 0;
+            tightest = double.PositiveInfinity;
+            for (int i = 1; i + 1 < pts.Length; i++)
+            {
+                double a = Math.Atan2(pts[i].Y - pts[i - 1].Y, pts[i].X - pts[i - 1].X), b = Math.Atan2(pts[i + 1].Y - pts[i].Y, pts[i + 1].X - pts[i].X);
+                double step = Math.Atan2(Math.Sin(b - a), Math.Cos(b - a));
+                turned += Math.Abs(step);
+                net += step;
+                tightest = Math.Min(tightest, Geo.Circumradius(pts[i - 1], pts[i], pts[i + 1]));
+            }
+            wander = turned - Math.Abs(net);
+            return pts;
         }
 
         // ---------------------------------------------------------------- removing
@@ -2548,10 +2684,24 @@ namespace Traffic.Sim
             return type.Mph < 55;
         }
 
-        /// <summary>The radius the middle of a road turns a tight corner with: it leaves the inside edge of the road a curve of 5 m.</summary>
+        /// <summary>The radius the middle of a road turns its tightest corner with: it leaves the inside edge of the road a curve of 5 m.</summary>
         private static double CornerRadius(RoadType type)
         {
             return type.Width / 2 + 5;
+        }
+
+        /// <summary>
+        /// How far from a corner between two straight stretches its curve begins, where there is
+        /// room: one square of the grid on a street and two on an avenue, whatever the angle.
+        /// A square corner then turns on that radius (50 ft, 100 ft), which traffic takes without
+        /// crawling, and a 45 degree kink on a much wider one; and because the curve starts a
+        /// whole number of squares from the corner, the ground beside it still divides into
+        /// squares. Corners were once as tight as CornerRadius everywhere, which the player had
+        /// asked for in place of long sweeps and then found too tight: cars all but stopped at them.
+        /// </summary>
+        private static double CornerReach(RoadType type)
+        {
+            return type.Group == RoadType.Street ? ZoneSquare : 2 * ZoneSquare;
         }
 
         /// <summary>
@@ -2715,7 +2865,8 @@ namespace Traffic.Sim
                 EditSegment s = run.Pieces[i];
                 // A point every few meters, on straight pieces as well as curved ones.
                 Vec a = Nodes[s.A], b = Nodes[s.B];
-                int steps = Math.Max(s.Curved ? 8 : 1, (int)Math.Ceiling((s.Curved ? LengthOf(Trace(s)) : Dist(a, b)) / 3));
+                // (A curve in steps half as long: the shorter its steps, the truer its radius reads to the drivers on it.)
+                int steps = Math.Max(s.Curved ? 8 : 1, (int)Math.Ceiling((s.Curved ? LengthOf(Trace(s)) / 1.5 : Dist(a, b) / 3)));
                 lines[i] = s.Curved ? Trace(a, b, true, s.Mid, steps) : new Vec[steps + 1];
                 if (!s.Curved) for (int k = 0; k <= steps; k++) lines[i][k] = Lerp(a, b, (double)k / steps);
                 if (run.Turned[i]) Array.Reverse(lines[i]);
@@ -2741,7 +2892,7 @@ namespace Traffic.Sim
                 // Two straight stretches of a street or an avenue make a corner, as at the corner of a city block: a
                 // tight turn, not a sweep. (A slight change of direction still gets a curve long enough to look like one.)
                 square[j] = SquareCorners(type) && !run.Pieces[j].Curved && !run.Pieces[j + 1].Curved;
-                want[j] = turn[j] < Gentle ? 0 : square[j] ? Math.Min(flowing, Math.Max(CornerRadius(type) * tan, 8)) : flowing;
+                want[j] = turn[j] < Gentle ? 0 : square[j] ? Math.Min(flowing, Math.Max(Math.Max(CornerReach(type), CornerRadius(type) * tan), 8)) : flowing;
             }
             var room = new double[count];
             for (int i = 0; i < count; i++)
@@ -2790,7 +2941,7 @@ namespace Traffic.Sim
                 PathPose next = PoseAlong(lines[i + 1], take[i]);
                 double bend = Math.Abs(Math.Atan2(Math.Sin(next.H - end.H), Math.Cos(next.H - end.H))), chord = Dist(end.Point, next.Point);
                 double reach = bend < 1e-3 ? chord / 3 : 4.0 / 3 * Math.Tan(bend / 4) * chord / (2 * Math.Sin(bend / 2));
-                Vec[] sweep = Geo.Bezier(end, next, reach, Math.Max(6, (int)Math.Ceiling(chord / 2.5)));
+                Vec[] sweep = Geo.Bezier(end, next, reach, Math.Max(6, (int)Math.Ceiling(chord / 1.5)));
                 for (int k = 1; k < sweep.Length - 1; k++) add(sweep[k]);
             }
             run.Trace = trace.ToArray();
@@ -3027,7 +3178,7 @@ namespace Traffic.Sim
         /// </summary>
         private World ToWorld(bool fitsOnly)
         {
-            var b = new NetworkBuilder { FitsOnly = fitsOnly };
+            var b = new NetworkBuilder { FitsOnly = fitsOnly, Roomy = true };
             List<Run> runs = Runs();
             // A point between two pieces of one road is not a junction: the network never hears of it.
             var inside = new bool[Nodes.Count];
@@ -3115,11 +3266,11 @@ namespace Traffic.Sim
                     // A ramp: bring each joining end in beside the lanes of the road it joins.
                     var trace = (Vec[])route.Clone();
                     double shiftFrom = 0, shiftTo = 0;
-                    if (rampAtTo) trace = BesideTheRoad(trace, Nodes[run.To], joins[run.To], type.Width, out shiftTo);
+                    if (rampAtTo) trace = BesideTheRoad(trace, Nodes[run.To], joins[run.To], type.Width, HasOwnLane(joins[run.To], Nodes[run.To]), out shiftTo);
                     if (rampAtFrom)
                     {
                         Array.Reverse(trace);
-                        trace = BesideTheRoad(trace, Nodes[run.From], joins[run.From], type.Width, out shiftFrom);
+                        trace = BesideTheRoad(trace, Nodes[run.From], joins[run.From], type.Width, HasOwnLane(joins[run.From], Nodes[run.From]), out shiftFrom);
                         Array.Reverse(trace);
                     }
                     b.AddRamp(built[run.From], built[run.To], fwd, trace, speed, type.Inner, rampAtFrom, shiftFrom, rampAtTo, shiftTo);
@@ -3547,6 +3698,168 @@ namespace Traffic.Sim
             }
             if (leaves) piece.LaneAtA = best + 1;
             else piece.LaneAtB = best + 1;
+        }
+
+        /// <summary>Set to build a road without joining anything lane for lane that the player did not pick: the fallback when doing so leaves no room.</summary>
+        private bool NoTiesOfItsOwn;
+        /// <summary>Whether the road last added had lanes joined that way.</summary>
+        private bool tiedOfItsOwn;
+
+        /// <summary>
+        /// Join the roads at a point lane for lane where that is plainly what they are, though nobody picked a lane:
+        /// (1) Two roads that carry on from one another but whose lanes do not line up: a single lane becoming two,
+        /// a two-way street going on as one-way, four lanes one way running into an avenue. Left as a plain change
+        /// of kind, each road sat centered on its own line, and the lane that carried on stepped sideways to find
+        /// its place ("it juts left and then it opens up to two lanes", the player said). Joined to a lane it runs
+        /// straight on, and the other road is the one that sits to the side.
+        /// (2) A two-way road and nothing but one-way roads, all lying ahead of it: the two-way road dividing into
+        /// its two directions, or those coming together. That was given a traffic light, which the player called a bug:
+        /// "I didn't want to create an intersection. I wanted to just tie the lines in."
+        /// The road just drawn, if given, is the one moved over where either could be. Returns whether anything changed.
+        /// </summary>
+        private bool TieOfItsOwn(int node, EditSegment newest = null)
+        {
+            if (SplitAt(node) != null) return false;
+            List<EditSegment> here = RoadsAt(node);
+            if (here.Count < 2 || here.Count > 4 || CarriesOn(here, node)) return false;
+            foreach (EditSegment s in here) if (s.Ring || s.A == s.B || s.Level != 0) return false;
+            var was = new int[here.Count];
+            for (int i = 0; i < here.Count; i++) was[i] = TieAt(here[i], node);
+            Action<EditSegment, int> tie = (s, value) =>
+            {
+                if (s.A == node) s.LaneAtA = value;
+                else s.LaneAtB = value;
+            };
+            Action restore = () =>
+            {
+                for (int i = 0; i < here.Count; i++) tie(here[i], was[i]);
+            };
+            if (here.Count == 2)
+            {
+                // Whichever can be the road built on from the other: the one just drawn first, then the narrower.
+                var order = new List<EditSegment>(here);
+                order.Sort((x, y) => x == newest ? -1 : y == newest ? 1 : x.Type.Lanes.CompareTo(y.Type.Lanes));
+                foreach (EditSegment branch in order)
+                {
+                    EditSegment trunk = branch == here[0] ? here[1] : here[0];
+                    if (!branch.Type.OneWay) continue;
+                    // Carrying on, not turning a corner: a corner is better as the bend it already is.
+                    double turn = Math.Abs(Wrap(HeadingFrom(branch, node) - HeadingFrom(trunk, node) - Math.PI));
+                    if (turn > 0.9) continue;
+                    tie(trunk, 0);
+                    // Which lane: left as a change of kind, the leftmost lanes of the two would be the ones to meet. Only
+                    // where that makes them step aside is anything done, and then the lane taken is the one that needs the
+                    // least stepping aside of all (four lanes running into the two beyond a yellow line meet them with
+                    // the two on their right, and nothing moves over at all).
+                    int best = -1;
+                    double least = double.MaxValue, leftmost = 0;
+                    for (int lane = 0; lane < RoadType.MostLanes; lane++)
+                    {
+                        tie(branch, lane + 1);
+                        SplitJoin split = SplitAt(node);
+                        if (split == null || split.Trunk != trunk) break;
+                        Branch b = split.Branches[0];
+                        // Past the last lane the same answer comes round again.
+                        if (lane > 0 && b.First + b.Own < lane) break;
+                        double aside = Math.Sqrt(b.Off.X * b.Off.X + b.Off.Y * b.Off.Y);
+                        if (lane == 0) leftmost = aside;
+                        if (aside < least - 0.05)
+                        {
+                            least = aside;
+                            best = lane;
+                        }
+                    }
+                    if (best >= 0 && leftmost > 0.3)
+                    {
+                        tie(branch, best + 1);
+                        // The road that sits to the side does so only at this end, and so would lie a little askew. Where it is
+                        // one straight piece whose far end is its own, that end moves over by as much and the road stays
+                        // parallel to the way it was drawn, half a lane off the grid's line all along (as in WiderIsTrunk).
+                        int far = branch.A == node ? branch.B : branch.A;
+                        if (!branch.Curved && far != node && RoadsAt(far).Count == 1)
+                        {
+                            Vec off = SplitAt(node).Branches[0].Off;
+                            var to = new Vec(Nodes[far].X + off.X, Nodes[far].Y + off.Y);
+                            // An end on the edge of the map has to stay on it.
+                            double reach = Math.Max(Math.Abs(Nodes[far].X), Math.Abs(Nodes[far].Y));
+                            bool onEdge = Bound > 0 && Math.Abs(reach - Bound) < 0.5;
+                            if (!onEdge || Math.Abs(Math.Max(Math.Abs(to.X), Math.Abs(to.Y)) - reach) < 1e-6) Shift(far, to);
+                        }
+                        return true;
+                    }
+                    restore();
+                }
+                return false;
+            }
+            EditSegment twoWay = null;
+            foreach (EditSegment s in here)
+            {
+                if (s.Type.OneWay) continue;
+                if (twoWay != null) return false;
+                twoWay = s;
+            }
+            if (twoWay == null) return false;
+            double ahead = HeadingFrom(twoWay, node) + Math.PI;
+            foreach (EditSegment s in here) if (s != twoWay && Math.Abs(Wrap(HeadingFrom(s, node) - ahead)) > SplitSpread) return false;
+            tie(twoWay, 0);
+            // Those already joined to a lane keep it; the first of the rest takes the first lane going its way, and the others whatever is open.
+            bool any = false;
+            foreach (EditSegment s in here) if (s != twoWay && TieAt(s, node) != 0) any = true;
+            foreach (EditSegment s in here)
+            {
+                if (s == twoWay || TieAt(s, node) != 0) continue;
+                if (!any) tie(s, 1);
+                else TakeOpenLane(s, node);
+                any = true;
+            }
+            if (SplitAt(node) != null)
+            {
+                Uncross(node);
+                if (!BranchesCross(node)) return true;
+            }
+            restore();
+            return false;
+        }
+
+        /// <summary>
+        /// Whether two of the roads built on from lanes at a point would cross one another beyond the junction itself,
+        /// where nothing would make their traffic give way: each sets off from its own lane, and two that set off
+        /// nearly side by side toward each other's side do not cross until well down the road.
+        /// </summary>
+        private bool BranchesCross(int node)
+        {
+            SplitJoin split = SplitAt(node);
+            if (split == null) return false;
+            for (int i = 0; i < split.Branches.Count; i++)
+            {
+                for (int k = i + 1; k < split.Branches.Count; k++)
+                {
+                    Branch one = split.Branches[i], other = split.Branches[k];
+                    double h1 = HeadingFrom(one.Road, node), h2 = HeadingFrom(other.Road, node);
+                    double ux = Math.Cos(h1), uy = Math.Sin(h1), vx = Math.Cos(h2), vy = Math.Sin(h2);
+                    double cross = ux * vy - uy * vx;
+                    if (Math.Abs(cross) < 1e-6) continue;
+                    double dx = other.Off.X - one.Off.X, dy = other.Off.Y - one.Off.Y;
+                    double along1 = (dx * vy - dy * vx) / cross, along2 = (dx * uy - dy * ux) / cross;
+                    if (along1 > NetworkBuilder.FreeRadius - 1 && along2 > NetworkBuilder.FreeRadius - 1) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The same for every point of the map: for a map drawn before roads were joined this way. The game does it once
+        /// when it opens the player's drawing (reading a map never changes it by itself). Kept only if the map can still
+        /// be built. Returns whether anything changed.
+        /// </summary>
+        public bool TieLoose()
+        {
+            EditableMap work = Clone();
+            bool any = false;
+            for (int node = 0; node < work.Nodes.Count; node++) any |= work.TieOfItsOwn(node);
+            if (!any || !work.Builds()) return false;
+            Segments = work.Segments;
+            return true;
         }
 
         /// <summary>Forget what lane a road was built on from wherever that no longer means anything: the road it was built on from has gone, or changed.</summary>

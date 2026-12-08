@@ -229,7 +229,7 @@ namespace Traffic.Tests
         }
 
         /// <summary>
-        /// Two pieces on the same level that cross where the map has no point: null if there are
+        /// Two pieces on the ground that cross where the map has no point: null if there are
         /// none. A crossing within 20 m of a point the two share is the meeting at that point
         /// (a curve bulges across the corner of the intersection it arrives at).
         /// </summary>
@@ -241,7 +241,10 @@ namespace Traffic.Tests
                 for (int k = i + 1; k < map.Segments.Count; k++)
                 {
                     EditSegment si = map.Segments[i], sk = map.Segments[k];
-                    if (si.Level != sk.Level) continue;
+                    // Only roads on the ground. A bridge or a tunnel may pass over or under anything it clears by enough, and that
+                    // goes by its height at the place, which the map checks for itself: one tunnel's ramp can cross above another
+                    // tunnel at its full depth, though both are "level -1".
+                    if (si.Level != 0 || sk.Level != 0) continue;
                     for (int a = 0; a + 1 < lines[i].Count; a++)
                     {
                         for (int b = 0; b + 1 < lines[k].Count; b++)
@@ -385,7 +388,8 @@ namespace Traffic.Tests
         [Test]
         public void LanesThatEndTogetherAllMergeTowardTheOneThatCarriesOn()
         {
-            // Three lanes one way becoming one: the two outer lanes end at the same place, and both must go left.
+            // Three lanes one way becoming one. The middle lane is the one that carries on, since the two roads lie along
+            // the same line; the lane either side of it ends, and each must move toward the middle.
             var map = new EditableMap();
             Assert.IsNull(map.TryAdd(P(0, 0), P(400, 0), RoadType.ById("h3"), true));
             Assert.IsNull(map.TryAdd(P(400, 0), P(800, 0), RoadType.ById("h1"), true));
@@ -394,9 +398,13 @@ namespace Traffic.Tests
             Assert.AreEqual(2, ending.Count);
             foreach (Lane lane in ending)
             {
-                Assert.AreEqual(-1, lane.MergeSide, "lane in slot " + lane.Slot);
-                Assert.Greater(lane.Lefts.Count, 0);
+                Assert.AreNotEqual(1, lane.Slot, "the middle lane carries on");
+                Assert.AreEqual(lane.Slot == 0 ? 1 : -1, lane.MergeSide, "lane in slot " + lane.Slot);
+                Assert.Greater((lane.Slot == 0 ? lane.Rights : lane.Lefts).Count, 0);
             }
+            // And the lane that carries on does so without stepping aside.
+            Lane through = world.Lanes.Single(l => l.Kind == LaneKind.Connector);
+            Assert.Less(Math.Abs(through.Path.At(through.Length).Y - through.Path.At(0).Y), 0.3);
             // And their traffic gets through.
             var sim = new Simulation(world, 5) { ArrivalsPerMinute = 10 };
             Assert.AreEqual(0, Run(sim, 400), "nobody is left standing at the end of a lane that ends");

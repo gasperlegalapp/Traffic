@@ -53,7 +53,7 @@ Special drivers stand out in a loud color and upset everyone around them:
 - **On phone:** keeps looking away, so reacts very late and sits at green lights.
 - **Drunk:** cannot hold a lane or a speed. Other drivers hang back and will not pass.
 
-Controls: add cars, pick or tune the driver for new cars, click a car to inspect and retune it live, click an intersection to change how it is controlled, force a cut-in, pause, step and change speed. Hold the right mouse button and drag to move the view, scroll to zoom, and hold the middle button (or press Q and E) to turn it; W, A, S, D and the arrow keys also move it, and N puts north back up. The left button is only for building and picking things.
+Controls: add cars, pick or tune the driver for new cars, click a car to inspect and retune it live, click an intersection to change how it is controlled, force a cut-in, pause, step and change speed (1, 2, 4 or 10 times, on the toolbar or keys 1 to 4). Hold the right mouse button and drag to move the view, scroll to zoom, and hold the middle button (or press Q and E) to turn it; W, A, S, D and the arrow keys also move it, and N puts north back up. The left button is only for building and picking things.
 
 Tools without the trip to the toolbar: a right-click with nothing in hand, or the space bar, opens the tools in a ring round the pointer; push toward one and click. Over a road, the middle of the ring builds more of that road's kind (so does Alt and a click). Every tool also has a key, printed in the corner of its button: 1, 2, 3 for a straight road, a curve and a roundabout, L lanes, T signs, Z zones (again for the next zone), M move, R replace, B bulldoze, Tab for the next kind of road, Page Up and Page Down for bridges and tunnels, K night, and Enter to open the roads to traffic or go back to building.
 
@@ -88,3 +88,9 @@ dotnet run --project Tools/UiPreview toolbar.html
 ```
 
 This draws the toolbar in each of its states, and every icon, to a web page. Give it a second file name and it also writes a page measuring how many clicks and how much pointer travel everyday jobs take, by toolbar, by the wheel and by keys.
+
+```bash
+dotnet run --project Tools/MapPreview map.html
+```
+
+This plays some sixty things a player might build (crossings, corners, ramps, roundabouts, roads changing width) through the road pen and draws what comes of each, with a few minutes of traffic run over it and the result underneath.
