@@ -161,6 +161,15 @@ namespace Traffic.Sim
         public int Dest = -1;
         /// <summary>When the journey began, and how long it would take on empty roads.</summary>
         public double Born, Ideal;
+        /// <summary>
+        /// For a car that lives somewhere (see Residents): which resident's it is, the door it is
+        /// heading for (both -1 for any other car), and whether it has that door ahead of it on
+        /// the road it is on, which it has to before it can turn in there.
+        /// </summary>
+        public int Resident = -1, Door = -1;
+        public bool DoorAhead;
+        /// <summary>Dropping back to get in behind someone in the lane this driver needs: no faster than this, until then (Simulation.DropBack).</summary>
+        public double TuckV, TuckUntil;
         /// <summary>Position on the lane centerline (ignores the sideways offset).</summary>
         public double Cx, Cy;
         /// <summary>
@@ -214,7 +223,7 @@ namespace Traffic.Sim
         public double S;
     }
 
-    public sealed class Simulation
+    public sealed partial class Simulation
     {
         /// <summary>Length of one simulation step in seconds. The sim always advances in these steps.</summary>
         public const double Dt = 1.0 / 30;
@@ -272,6 +281,12 @@ namespace Traffic.Sim
         /// that it can reach and takes the quickest route. When false they turn at random.
         /// </summary>
         public bool UseRoutes;
+        /// <summary>
+        /// When true, a driver who needs the next lane for a turn and finds somebody in the way
+        /// there slows a little to come in behind them. Off unless asked for (Settle asks), so
+        /// that traffic in the older tests is as it was.
+        /// </summary>
+        public bool DropBack;
         /// <summary>The journeys traffic wants to make. Empty means every arrival may head for any other way off the map.</summary>
         public List<Trip> Demand = new List<Trip>();
         /// <summary>Journeys finished at the place they were heading for, and vehicles that left somewhere else.</summary>
@@ -675,6 +690,14 @@ namespace Traffic.Sim
             // A driver who is going somewhere takes the turn that gets there soonest.
             Turn toward;
             if (car.Dest >= 0 && Routes.TurnToward(car.Dest, lane, car.Vehicle.CanUTurn, out toward)) return toward;
+            if (car.Door >= 0)
+            {
+                // With no room left to move over (it has just pulled out close to the junction), the best of what its own lane allows.
+                bool tight = car.Lane == lane.Id && lane.Connectors != null && lane.Length - car.S - NetworkBuilder.SolidLine < 40;
+                double[] cost = Routes.CostToLane(Doors[car.Door].Lane);
+                if (tight && Routes.TurnToward(cost, lane, car.Vehicle.CanUTurn, out toward, true)) return toward;
+                if (Routes.TurnToward(cost, lane, car.Vehicle.CanUTurn, out toward)) return toward;
+            }
             double total = 0;
             // A truck cannot get round a U-turn.
             bool noUTurn = !car.Vehicle.CanUTurn;
@@ -697,6 +720,7 @@ namespace Traffic.Sim
         {
             foreach (Junction junction in Junctions) junction.Update(Dt, Time);
             Arrivals();
+            Commute();
             BuildLists();
             foreach (var car in Cars) if (!car.Crashed) Perceive(car);
             LaneChanges();
@@ -960,6 +984,10 @@ namespace Traffic.Sim
                     v0 = Math.Min(v0, Math.Sqrt(vc * vc + 2 * d.B * 0.6 * look));
                 }
             }
+            // Nearly home, or wherever it is going: slow to turn in.
+            if (car.Door >= 0) v0 = SlowForDoor(car, d, v0);
+            // Dropping back to get in behind whoever is alongside in the lane this driver needs.
+            if (Time < car.TuckUntil) v0 = Math.Min(v0, car.TuckV);
             // Rubbernecking: slow right down to look at a crash nearby, even one on the other side of the road.
             bool gawking = false;
             foreach (Car w in wrecks)
@@ -1218,6 +1246,7 @@ namespace Traffic.Sim
             if (!car.Signals) car.Blinker = 0;
             else if (car.ChangingLanes) car.Blinker = car.LcFrom > 0 ? -1 : 1;
             else if (car.WantSide != 0 && car.Urgency > 0.1) car.Blinker = car.WantSide;
+            else if (car.Door >= 0 && car.DoorAhead && ToDoor(car) < 30) car.Blinker = Doors[car.Door].Side;
             else
             {
                 Turn turn = Turn.Straight;
@@ -1773,7 +1802,11 @@ namespace Traffic.Sim
                     need = lane.TurnSide[(int)car.Turn];
                     if (toSolid < 5 || need == 0)
                     {
-                        car.Turn = PlannedConn(car, lane).Turn; // too late, or no such lane: take what this one allows
+                        // Too late, or no such lane: take what this one allows. A driver on the way to a door takes the best
+                        // of that, which is never the way off the map while there is another.
+                        Turn instead;
+                        if (car.Door >= 0 && Routes.TurnToward(Routes.CostToLane(Doors[car.Door].Lane), lane, car.Vehicle.CanUTurn, out instead, true)) car.Turn = instead;
+                        else car.Turn = PlannedConn(car, lane).Turn;
                         need = 0;
                     }
                     else urgency = Geo.Clamp(1 - toSolid / insistOver, 0, 1);
@@ -1877,6 +1910,30 @@ namespace Traffic.Sim
                         bestTarget = tgt;
                         bestFol = fol;
                         bestScore = score;
+                    }
+                }
+                if (!have && DropBack && need != 0 && urgency > 0.25 && !blocked && lane.Connectors != null)
+                {
+                    // The lane this driver has to be in for the turn, and somebody is in the way there: ease off and
+                    // come in behind them. (Drivers used to keep pace beside whoever it was for the whole block and
+                    // then give the turn up, which near the edge of the map took them off it.)
+                    Target beside;
+                    if (TargetLane(car, need, out beside))
+                    {
+                        Neighbor ahead = LeaderIn(beside.Lane, beside.S, car), behind = FollowerIn(beside.Lane, beside.S, car);
+                        Car inTheWay = ahead != null && ahead.Gap < 10 + car.V ? ahead.Car : behind != null && behind.Gap < 4 ? behind.Car : null;
+                        // Two side by side who each want the other's lane must not both ease off: the one behind does, and
+                        // the one in front keeps going. (Level with each other, the one with the lower number goes first.)
+                        if (inTheWay != null && inTheWay.WantSide == -need)
+                        {
+                            bool level = ahead != null && inTheWay == ahead.Car && ahead.Gap < -car.Len / 2 - inTheWay.Len / 2 + 1;
+                            if (inTheWay != (ahead != null ? ahead.Car : null) || (level && car.Id < inTheWay.Id)) inTheWay = null;
+                        }
+                        if (inTheWay != null && !inTheWay.Crashed)
+                        {
+                            car.TuckV = Math.Max(inTheWay.V - 2.5 - 4 * urgency, 2);
+                            car.TuckUntil = Time + 0.6;
+                        }
                     }
                 }
                 if (have)
@@ -2028,6 +2085,11 @@ namespace Traffic.Sim
                 }
 
                 Lane lane = Lanes[car.Lane];
+                if (car.Door >= 0 && TurnsIn(car))
+                {
+                    removed = true;
+                    continue;
+                }
                 while (car.S > lane.Length)
                 {
                     int next = RouteNext(car, lane);
@@ -2091,32 +2153,103 @@ namespace Traffic.Sim
         private void DetectCrashes()
         {
             if (!CrashesEnabled) return;
-            for (int i = 0; i < Cars.Count; i++)
+            int count = Cars.Count;
+            if (count <= 48)
+            {
+                for (int i = 0; i < count; i++) for (int k = i + 1; k < count; k++) CrashPair(Cars[i], Cars[k]);
+                return;
+            }
+            // With many vehicles, comparing every one with every other is most of the cost of a step (it grows with the
+            // square of their number, and with 1,500 on the road was over half the step). Only two that are close can
+            // touch, so each is compared with those in the squares of ground round its own, and with whoever it is
+            // still tangled with from a crash, in the same order as before: the answers are exactly the same.
+            double longest = 0;
+            foreach (Car c in Cars) longest = Math.Max(longest, c.Len);
+            double cell = longest + 1.5;
+            foreach (List<int> used in crashCells.Values)
+            {
+                used.Clear();
+                crashSpare.Push(used);
+            }
+            crashCells.Clear();
+            Dictionary<int, int> indexOf = null;
+            Dictionary<int, List<int>> tangledWith = null;
+            for (int i = 0; i < count; i++)
+            {
+                Car c = Cars[i];
+                long key = CellKey((int)Math.Floor(c.X / cell), (int)Math.Floor(c.Y / cell));
+                List<int> list;
+                if (!crashCells.TryGetValue(key, out list)) crashCells[key] = list = crashSpare.Count > 0 ? crashSpare.Pop() : new List<int>();
+                list.Add(i);
+                if (c.CrashPartner < 0) continue;
+                if (indexOf == null)
+                {
+                    indexOf = new Dictionary<int, int>();
+                    tangledWith = new Dictionary<int, List<int>>();
+                    for (int k = 0; k < count; k++) indexOf[Cars[k].Id] = k;
+                }
+                List<int> others;
+                if (!tangledWith.TryGetValue(c.CrashPartner, out others)) tangledWith[c.CrashPartner] = others = new List<int>();
+                others.Add(i);
+            }
+            for (int i = 0; i < count; i++)
             {
                 Car a = Cars[i];
-                for (int k = i + 1; k < Cars.Count; k++)
+                crashNear.Clear();
+                int cx = (int)Math.Floor(a.X / cell), cy = (int)Math.Floor(a.Y / cell);
+                for (int x = cx - 1; x <= cx + 1; x++)
                 {
-                    Car b = Cars[k];
-                    if (a.Crashed && b.Crashed) continue;
-                    if (Time < a.CrashImmuneUntil || Time < b.CrashImmuneUntil) continue;
-                    double dx = b.X - a.X;
-                    double dy = b.Y - a.Y;
-                    double reach = (a.Len + b.Len) / 2 + 1.5;
-                    bool partners = a.CrashPartner == b.Id || b.CrashPartner == a.Id;
-                    bool touching = dx * dx + dy * dy <= reach * reach && Math.Abs(a.Height - b.Height) <= 2.5 && BoxesOverlap(a, b);
-                    if (partners)
+                    for (int y = cy - 1; y <= cy + 1; y++)
                     {
-                        // Still tangled from the last crash: that is not a new one. Once apart, they can crash again.
-                        if (!touching)
-                        {
-                            if (a.CrashPartner == b.Id) a.CrashPartner = -1;
-                            if (b.CrashPartner == a.Id) b.CrashPartner = -1;
-                        }
-                        continue;
+                        List<int> list;
+                        if (!crashCells.TryGetValue(CellKey(x, y), out list)) continue;
+                        foreach (int k in list) if (k > i) crashNear.Add(k);
                     }
-                    if (touching) Collide(a, b);
+                }
+                if (indexOf != null)
+                {
+                    int partner;
+                    if (a.CrashPartner >= 0 && indexOf.TryGetValue(a.CrashPartner, out partner) && partner > i) crashNear.Add(partner);
+                    List<int> others;
+                    if (tangledWith.TryGetValue(a.Id, out others)) foreach (int k in others) if (k > i) crashNear.Add(k);
+                }
+                if (crashNear.Count == 0) continue;
+                if (crashNear.Count > 1) crashNear.Sort();
+                int last = -1;
+                foreach (int k in crashNear)
+                {
+                    if (k == last) continue;
+                    last = k;
+                    CrashPair(a, Cars[k]);
                 }
             }
+        }
+
+        private readonly Dictionary<long, List<int>> crashCells = new Dictionary<long, List<int>>();
+        private readonly Stack<List<int>> crashSpare = new Stack<List<int>>();
+        private readonly List<int> crashNear = new List<int>();
+
+        /// <summary>Have these two hit? If so it is a crash, unless they are still tangled from their last one.</summary>
+        private void CrashPair(Car a, Car b)
+        {
+            if (a.Crashed && b.Crashed) return;
+            if (Time < a.CrashImmuneUntil || Time < b.CrashImmuneUntil) return;
+            double dx = b.X - a.X;
+            double dy = b.Y - a.Y;
+            double reach = (a.Len + b.Len) / 2 + 1.5;
+            bool partners = a.CrashPartner == b.Id || b.CrashPartner == a.Id;
+            bool touching = dx * dx + dy * dy <= reach * reach && Math.Abs(a.Height - b.Height) <= 2.5 && BoxesOverlap(a, b);
+            if (partners)
+            {
+                // Still tangled from the last crash: that is not a new one. Once apart, they can crash again.
+                if (!touching)
+                {
+                    if (a.CrashPartner == b.Id) a.CrashPartner = -1;
+                    if (b.CrashPartner == a.Id) b.CrashPartner = -1;
+                }
+                return;
+            }
+            if (touching) Collide(a, b);
         }
 
         /// <summary>Two vehicles have hit: work out what kind of crash it was and how bad, and stop them where they are.</summary>

@@ -18,6 +18,7 @@ obj/
 !Tools/LabCompile/LabCompile.csproj
 !Tools/UiPreview/UiPreview.csproj
 !Tools/MapPreview/MapPreview.csproj
+!Tools/ResidentBench/ResidentBench.csproj
 .vs/
 
 # Python

@@ -639,6 +639,9 @@ namespace Traffic.Lab
             }
             int t = (int)Sim.Time;
             Stat("CARS", Sim.Cars.Count.ToString());
+            // Cars that live on the map: how many are out, of how many there are. And what a step of the traffic costs.
+            if (Sim.Residents.Count > 0) Stat("RESIDENTS", Sim.ResidentsOut + " / " + Sim.Residents.Count + " out");
+            Stat("STEP", stepMs.ToString("0.00") + " ms");
             Stat("AVG SPEED", (moving > 0 ? Mathf.RoundToInt((float)(v / moving) * Mph) : 0) + " mph");
             if (world.Entries.Count > 0) Stat("LEFT MAP", Sim.Left.ToString());
             else Stat("THROUGH", Sim.Passes.ToString());

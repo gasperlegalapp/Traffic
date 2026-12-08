@@ -61,7 +61,14 @@ namespace Traffic.Sim
             for (int i = 0; i < cost.Length; i++) cost[i] = double.PositiveInfinity;
             foreach (Lane lane in world.Lanes) if (lane.Kind == LaneKind.Road && lane.IsExit && lane.ApproachNode == exitNode) cost[lane.Id] = Time(lane);
 
-            // Work back from the exit until nothing gets any shorter.
+            Relax(cost);
+            costs[exitNode] = cost;
+            return cost;
+        }
+
+        /// <summary>Work back from the lanes that already have a time until nothing gets any shorter.</summary>
+        private void Relax(double[] cost)
+        {
             bool changed = true;
             for (int pass = 0; changed && pass < world.Lanes.Count + 2; pass++)
             {
@@ -89,7 +96,30 @@ namespace Traffic.Sim
                     }
                 }
             }
-            costs[exitNode] = cost;
+        }
+
+        private readonly Dictionary<int, double[]> toLanes = new Dictionary<int, double[]>();
+        /// <summary>How many of these tables have been worked out, and how long that took in all: for measuring.</summary>
+        public int LaneTables;
+        public double LaneTableSeconds;
+
+        /// <summary>
+        /// For every lane, the seconds from its start to the start of one lane of a road: the way
+        /// to a place partway along a road, such as the door of a house, where CostTo is the way
+        /// off the map. Worked out the first time it is asked for and kept.
+        /// </summary>
+        public double[] CostToLane(int laneId)
+        {
+            double[] cost;
+            if (toLanes.TryGetValue(laneId, out cost)) return cost;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            cost = new double[world.Lanes.Count];
+            for (int i = 0; i < cost.Length; i++) cost[i] = double.PositiveInfinity;
+            cost[laneId] = 0;
+            Relax(cost);
+            toLanes[laneId] = cost;
+            LaneTables++;
+            LaneTableSeconds += (System.Diagnostics.Stopwatch.GetTimestamp() - began) / (double)System.Diagnostics.Stopwatch.Frequency;
             return cost;
         }
 
@@ -115,16 +145,21 @@ namespace Traffic.Sim
         /// </summary>
         public bool TurnToward(int exitNode, Lane lane, bool allowUTurn, out Turn turn)
         {
+            return TurnToward(CostTo(exitNode), lane, allowUTurn, out turn);
+        }
+
+        /// <summary>The same, from a table of times: CostTo's for a way off the map, or CostToLane's for a place along a road.</summary>
+        public bool TurnToward(double[] cost, Lane lane, bool allowUTurn, out Turn turn, bool ownLaneOnly = false)
+        {
             turn = Turn.Straight;
             if (lane.Connectors == null && lane.ApproachTurns == null) return false;
-            double[] cost = CostTo(exitNode);
             List<int> lanes;
             if (!byApproach.TryGetValue(Key(lane.ApproachNode, lane.ApproachArm), out lanes)) return false;
             double best = double.PositiveInfinity;
             foreach (int id in lanes)
             {
                 Lane other = world.Lanes[id];
-                if (other.Connectors == null) continue;
+                if (other.Connectors == null || (ownLaneOnly && id != lane.Id)) continue;
                 for (int t = 0; t < Lane.Turns; t++)
                 {
                     int c = other.Connectors[t];

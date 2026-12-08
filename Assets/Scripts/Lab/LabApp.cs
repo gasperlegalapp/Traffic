@@ -113,6 +113,9 @@ namespace Traffic.Lab
 
         // ------------------------------------------------------------ drawing roads
 
+        /// <summary>How long one step of the simulation is taking, in milliseconds, smoothed: shown while driving so the cost of traffic can be read off the screen.</summary>
+        private double stepMs;
+
         private const string SaveKey = "traffic.drawing";
         /// <summary>How far the player's own map reaches from its middle, each way, meters.</summary>
         private const double OwnMapHalf = 600;
@@ -226,6 +229,9 @@ namespace Traffic.Lab
             }
             drawn.Lots = drawing.Lots(drawn.ZonedSquares);
             StartWorld(drawn);
+            // On the player's own map the homes keep cars, which go out to a business and come back (Simulation.Settle).
+            // Not while building, when only a handful of cars drive around, and not in a puzzle, which is scored on its traffic.
+            if (!building && level == null) Sim.Settle();
             stars = 0;
             resultShown = false;
             if (level != null)
@@ -781,12 +787,19 @@ namespace Traffic.Lab
             {
                 owed += Mathf.Min(Time.unscaledDeltaTime, 0.1f) * (building ? 1 : speed);
                 int steps = 0;
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
                 // Enough steps for ten times speed even when a frame has taken a tenth of a second.
                 while (owed >= Simulation.Dt && steps < 32)
                 {
                     Sim.Step();
                     owed -= Simulation.Dt;
                     steps++;
+                }
+                // What the traffic costs, for the readout: milliseconds a step, smoothed over a second or so.
+                if (steps > 0)
+                {
+                    double each = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / steps;
+                    stepMs += (each - stepMs) * 0.05;
                 }
                 if (owed > Simulation.Dt) owed = 0;
             }
