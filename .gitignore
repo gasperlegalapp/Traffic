@@ -17,6 +17,7 @@ obj/
 !Tools/SimTests/SimTests.csproj
 !Tools/LabCompile/LabCompile.csproj
 !Tools/UiPreview/UiPreview.csproj
+!Tools/MapPreview/MapPreview.csproj
 .vs/
 
 # Python
