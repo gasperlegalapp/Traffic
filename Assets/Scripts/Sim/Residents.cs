@@ -14,6 +14,14 @@ namespace Traffic.Sim
         public Vec At;
         /// <summary>The side of the lane the lot is on, as its traffic sees it: 1 on the right, -1 on the left.</summary>
         public int Side = 1;
+        /// <summary>
+        /// The driveway, where there is room for one (see Driveways): the line a car follows from
+        /// beside the lane, round on to the lot and in along the side of its building; how far
+        /// along that line each of its points is; and how far along each parking place is, the
+        /// one furthest in first. All null for a lot with no driveway, whose cars come and go at the roadside.
+        /// </summary>
+        public Vec[] Drive;
+        public double[] DriveAt, Spots;
     }
 
     public enum ResidentState
@@ -43,6 +51,19 @@ namespace Traffic.Sim
         public Car Car;
         /// <summary>When the drive it is on began, and how long that would take on empty roads.</summary>
         public double Began, Ideal;
+        /// <summary>The number its car has on the road, the same every time it goes out, so that it is the same car to look at.</summary>
+        public int Id;
+        /// <summary>The parking place it has at home, which is kept for it, and the one it is in or making for where it is now. -1 for none: its car is then out of sight while parked.</summary>
+        public int HomeSpot = -1, Spot = -1;
+        /// <summary>On the driveway: 1 rolling in to its place, -1 backing out to the road, 0 standing. And how far along the driveway it is.</summary>
+        public int Roll;
+        public double Along;
+        /// <summary>It has somewhere to go and is on its way out to the road, or waiting beside it for a gap: the door it will drive to.</summary>
+        public bool Leaving;
+        public int Next = -1;
+        /// <summary>Its car as it stands or rolls on the lot, for drawing, and where that is in Simulation.OffRoad (-1 while it is not there).</summary>
+        public Car Standing;
+        public int OffAt = -1;
     }
 
     /// <summary>
@@ -58,10 +79,23 @@ namespace Traffic.Sim
         public readonly List<Door> Doors = new List<Door>();
         public readonly List<Resident> Residents = new List<Resident>();
         /// <summary>
+        /// The residents' cars that are off the road and in sight: parked on a lot, or rolling
+        /// along its driveway. They are not traffic and nothing in the simulation looks at them;
+        /// they are here to be drawn. Each has the number its owner's car has on the road.
+        /// </summary>
+        public readonly List<Car> OffRoad = new List<Car>();
+        private readonly List<int> offOwner = new List<int>();
+        /// <summary>For each door, the resident in each of its parking places, or -1.</summary>
+        private int[][] placeTaken;
+        /// <summary>How fast a car rolls in along a driveway, and backs out, m/s.</summary>
+        private const double RollIn = 3.5, RollOut = 2.5;
+        /// <summary>
         /// The seconds a resident stays at home between drives, and stays out, each give or take half.
         /// With these about a quarter of the cars are on the road at once; much shorter and a small town of stop signs chokes.
         /// </summary>
         public double HomeStay = 240, AwayStay = 150;
+        /// <summary>Nobody sets out while this is on: the cars stand on their lots, to be looked at (the lab, while the player is building).</summary>
+        public bool StayHome;
         /// <summary>Drives finished at the door they were heading for; the seconds they took in all, and would have on empty roads.</summary>
         public int ResidentTrips;
         public double ResidentSeconds, ResidentIdeal;
@@ -71,7 +105,7 @@ namespace Traffic.Sim
         public int ResidentsOut;
 
         /// <summary>How fast a car is going as it turns in at a door, m/s (about 8 mph), and how far to the side of its lane it is then.</summary>
-        private const double DoorSpeed = 3.5, DoorAside = 2.4;
+        private const double DoorSpeed = 3.5, DoorAside = Driveways.Aside;
         /// <summary>The cars a home of one, two and three squares keeps.</summary>
         private static readonly int[] CarsAtHome = { 0, 1, 3, 8 };
 
@@ -84,70 +118,96 @@ namespace Traffic.Sim
         {
             Doors.Clear();
             Residents.Clear();
+            OffRoad.Clear();
+            offOwner.Clear();
             if (World.Lots.Count == 0) return;
             DropBack = true;
-            // Every few meters along every lane a lot could open on to, sorted into squares of ground so that each lot
-            // only looks at the road near it.
-            const double cell = 40, step = 4;
-            var near = new Dictionary<long, List<KeyValuePair<int, double>>>();
-            foreach (Lane lane in Lanes)
+            // The doors and driveways belong to the roads and the lots, not to this run of the traffic: found once and kept with the world.
+            if (World.Doors == null) World.Doors = Driveways.Find(World);
+            Doors.AddRange(World.Doors);
+            placeTaken = new int[Doors.Count][];
+            for (int i = 0; i < Doors.Count; i++)
             {
-                if (lane.Kind != LaneKind.Road || lane.Peak != 0 || lane.Length < 30 || lane.SpeedLimit > 22) continue;
-                if (lane.Connectors == null && !lane.IsExit) continue;
-                // Clear of the junction at each end, so that a car pulling out can be seen coming and one turning in is not in the way of the stop line.
-                for (double s = 12; s <= lane.Length - 12; s += step)
-                {
-                    PathPose p = lane.Path.At(s);
-                    long key = CellKey((int)Math.Floor(p.X / cell), (int)Math.Floor(p.Y / cell));
-                    List<KeyValuePair<int, double>> list;
-                    if (!near.TryGetValue(key, out list)) near[key] = list = new List<KeyValuePair<int, double>>();
-                    list.Add(new KeyValuePair<int, double>(lane.Id, s));
-                }
+                placeTaken[i] = new int[Doors[i].Spots == null ? 0 : Doors[i].Spots.Length];
+                for (int k = 0; k < placeTaken[i].Length; k++) placeTaken[i][k] = -1;
             }
-            var doorOf = new int[World.Lots.Count];
-            for (int i = 0; i < World.Lots.Count; i++)
+            for (int i = 0; i < Doors.Count; i++)
             {
-                Lot lot = World.Lots[i];
-                doorOf[i] = -1;
-                // From the middle of its front, the side that faces its road.
-                double half = lot.Size * EditableMap.ZoneSquare / 2;
-                var front = new Vec(lot.Middle.X + Math.Cos(lot.Facing) * half, lot.Middle.Y + Math.Sin(lot.Facing) * half);
-                double reach = (EditableMap.ZoneReach + 1) * EditableMap.ZoneSquare, best = reach * reach;
-                int cx = (int)Math.Floor(front.X / cell), cy = (int)Math.Floor(front.Y / cell), span = (int)Math.Ceiling(reach / cell);
-                Door door = null;
-                for (int x = cx - span; x <= cx + span; x++)
-                {
-                    for (int y = cy - span; y <= cy + span; y++)
-                    {
-                        List<KeyValuePair<int, double>> list;
-                        if (!near.TryGetValue(CellKey(x, y), out list)) continue;
-                        foreach (KeyValuePair<int, double> at in list)
-                        {
-                            PathPose p = Lanes[at.Key].Path.At(at.Value);
-                            double d = (p.X - front.X) * (p.X - front.X) + (p.Y - front.Y) * (p.Y - front.Y);
-                            if (d >= best) continue;
-                            best = d;
-                            // Which side of the lane the lot lies on: to the right of the way the lane runs, or the left.
-                            double across = -Math.Sin(p.H) * (lot.Middle.X - p.X) + Math.Cos(p.H) * (lot.Middle.Y - p.Y);
-                            door = new Door { Lot = i, Kind = lot.Kind, Lane = at.Key, S = at.Value, At = new Vec(p.X, p.Y), Side = across > 0 ? -1 : 1 };
-                        }
-                    }
-                }
-                if (door == null) continue;
-                doorOf[i] = Doors.Count;
-                Doors.Add(door);
-            }
-            for (int i = 0; i < World.Lots.Count; i++)
-            {
-                Lot lot = World.Lots[i];
-                if (lot.Kind != ZoneKind.Residential || doorOf[i] < 0) continue;
+                Lot lot = World.Lots[Doors[i].Lot];
+                if (lot.Kind != ZoneKind.Residential) continue;
                 int cars = (int)Math.Round(CarsAtHome[Math.Max(1, Math.Min(lot.Size, 3))] * carsPerHome);
                 for (int k = 0; k < Math.Max(cars, carsPerHome > 0 ? 1 : 0); k++)
                 {
                     // They do not all leave at once.
-                    Residents.Add(new Resident { Home = doorOf[i], Until = Time + Rng.Next() * HomeStay * 1.5 });
+                    var r = new Resident { Home = i, Id = nextId++, Until = Time + Rng.Next() * HomeStay * 1.5 };
+                    r.HomeSpot = FreePlace(i);
+                    if (r.HomeSpot >= 0) placeTaken[i][r.HomeSpot] = Residents.Count;
+                    Residents.Add(r);
+                    Park(Residents.Count - 1, i, r.HomeSpot, true);
                 }
             }
+        }
+
+        /// <summary>The first parking place at a door that nobody has, or -1.</summary>
+        private int FreePlace(int door)
+        {
+            int[] taken = placeTaken[door];
+            for (int k = 0; k < taken.Length; k++) if (taken[k] < 0) return k;
+            return -1;
+        }
+
+        /// <summary>
+        /// Put a resident's car on a lot's driveway, in sight: standing in its place at once, or at
+        /// the roadside about to roll in to it. With no place there (-1), the car is out of sight.
+        /// </summary>
+        private void Park(int index, int door, int place, bool atOnce)
+        {
+            Resident r = Residents[index];
+            r.Spot = place;
+            r.Roll = 0;
+            if (place < 0)
+            {
+                Hide(index);
+                return;
+            }
+            if (r.Standing == null)
+            {
+                VehicleSpec spec = VehicleSpec.Of(VehicleKind.Car);
+                r.Standing = new Car { Id = r.Id, Vehicle = spec, Len = spec.Len, Wid = spec.Wid, Color = spec.Colors[r.Id % spec.Colors.Length], Drv = DriverParams.Normal, Lane = -1, Resident = index };
+            }
+            r.Along = atOnce ? Doors[door].Spots[place] : 0;
+            r.Roll = atOnce ? 0 : 1;
+            Stand(r, Doors[door]);
+            if (r.OffAt >= 0) return;
+            r.OffAt = OffRoad.Count;
+            OffRoad.Add(r.Standing);
+            offOwner.Add(index);
+        }
+
+        /// <summary>Set a car on a driveway where its owner has got to along it.</summary>
+        private static void Stand(Resident r, Door door)
+        {
+            PathPose p = Driveways.PoseOn(door, r.Along);
+            Car c = r.Standing;
+            c.X = c.Cx = p.X;
+            c.Y = c.Cy = p.Y;
+            c.H = p.H;
+            c.Parked = r.Roll == 0 && !r.Leaving;
+            c.V = r.Roll > 0 ? RollIn : r.Roll < 0 ? RollOut : 0;
+        }
+
+        /// <summary>Take a resident's car out of sight: it is on the road, or parked where there is no place to show it.</summary>
+        private void Hide(int index)
+        {
+            Resident r = Residents[index];
+            if (r.OffAt < 0) return;
+            int last = OffRoad.Count - 1, at = r.OffAt;
+            OffRoad[at] = OffRoad[last];
+            offOwner[at] = offOwner[last];
+            Residents[offOwner[at]].OffAt = at;
+            OffRoad.RemoveAt(last);
+            offOwner.RemoveAt(last);
+            r.OffAt = -1;
         }
 
         private static long CellKey(int x, int y)
@@ -175,46 +235,87 @@ namespace Traffic.Sim
                     ResidentsLost++;
                     r.Car = null;
                     r.State = ResidentState.Home;
+                    r.Place = -1;
                     r.Until = Time + HomeStay * (0.5 + Rng.Next());
-                    continue;
-                }
-                if (Time < r.Until) continue;
-                // Working out the way to a door for the first time takes a fraction of a millisecond, and at the start
-                // everybody wants one at once: no more than a few in any one step, and the rest set off a moment later.
-                if (Routes.LaneTables - tables >= TablesAStep)
-                {
-                    r.Until = Time + Dt;
+                    Park(i, r.Home, r.HomeSpot, true);
                     continue;
                 }
                 bool leaving = r.State == ResidentState.Home;
                 Door from = Doors[leaving ? r.Home : r.Place];
-                int to = leaving ? PickPlace(from) : r.Home;
-                if (to < 0)
+                // Rolling in along the driveway to its place.
+                if (r.Roll > 0)
                 {
-                    // Nowhere to go that it can get to: look again when the roads may have changed.
-                    r.Until = Time + 20;
-                    continue;
+                    r.Along += RollIn * Dt;
+                    if (r.Along >= from.Spots[r.Spot])
+                    {
+                        r.Along = from.Spots[r.Spot];
+                        r.Roll = 0;
+                    }
+                    Stand(r, from);
                 }
+                if (!r.Leaving)
+                {
+                    if (StayHome || Time < r.Until) continue;
+                    // Working out the way to a door for the first time takes a fraction of a millisecond, and at the start
+                    // everybody wants one at once: no more than a few in any one step, and the rest set off a moment later.
+                    if (Routes.LaneTables - tables >= TablesAStep)
+                    {
+                        r.Until = Time + Dt;
+                        continue;
+                    }
+                    int to = leaving ? PickPlace(from) : r.Home;
+                    if (to < 0)
+                    {
+                        // Nowhere to go that it can get to: look again when the roads may have changed.
+                        r.Until = Time + 20;
+                        continue;
+                    }
+                    r.Next = to;
+                    r.Leaving = true;
+                    if (r.Spot >= 0)
+                    {
+                        // Back out the way it came in. A place at a business is free for the next to come; one at home is kept.
+                        r.Roll = -1;
+                        if (!leaving) placeTaken[r.Place][r.Spot] = -1;
+                    }
+                }
+                if (r.Roll < 0)
+                {
+                    r.Along -= RollOut * Dt;
+                    if (r.Along <= 0)
+                    {
+                        r.Along = 0;
+                        r.Roll = 0;
+                    }
+                    Stand(r, from);
+                    if (r.Roll < 0) continue;
+                    r.Until = Time;
+                }
+                // Beside the road: wait for a gap.
+                if (Time < r.Until) continue;
                 if (Cars.Count >= MaxCars || !DoorClear(from))
                 {
-                    r.Until = Time + 1;
+                    r.Until = Time + 0.5;
                     continue;
                 }
-                Car car = AddCar(from.Lane, from.S, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation));
+                Car car = AddCar(from.Lane, from.S, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation), null, VehicleKind.Car, r.Id);
                 // It comes out from beside the road and into its lane, as a car changing lanes comes over.
                 car.Lat = car.LcFrom = from.Side * DoorAside;
                 car.LcT = 0;
                 car.LcDur = 2.5;
                 car.Resident = i;
-                car.Door = to;
+                car.Door = r.Next;
                 car.Born = Time;
                 car.Turn = PickTurn(car, Lanes[car.Lane]);
                 UpdatePose(car);
                 byLane[from.Lane].Add(car);
+                Hide(i);
                 r.Car = car;
-                r.Place = leaving ? to : r.Place;
+                r.Spot = -1;
+                r.Leaving = false;
+                r.Place = leaving ? r.Next : r.Place;
                 r.Began = Time;
-                r.Ideal = DriveTime(from, Doors[to]);
+                r.Ideal = DriveTime(from, Doors[r.Next]);
                 r.State = leaving ? ResidentState.Out : ResidentState.Back;
                 onRoad++;
             }
@@ -373,17 +474,23 @@ namespace Traffic.Sim
             ResidentSeconds += Time - r.Began;
             ResidentIdeal += r.Ideal;
             r.Car = null;
+            int at = car.Door, place;
             if (r.State == ResidentState.Out)
             {
                 r.State = ResidentState.Away;
                 r.Until = Time + AwayStay * (0.5 + Rng.Next());
+                // A place on the driveway there, if one is free; otherwise the car is out of sight until it leaves.
+                place = FreePlace(at);
+                if (place >= 0) placeTaken[at][place] = car.Resident;
             }
             else
             {
                 r.State = ResidentState.Home;
                 r.Place = -1;
                 r.Until = Time + HomeStay * (0.5 + Rng.Next());
+                place = r.HomeSpot;
             }
+            Park(car.Resident, at, place, false);
             return true;
         }
     }

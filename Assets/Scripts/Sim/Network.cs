@@ -263,6 +263,8 @@ namespace Traffic.Sim
         /// <summary>The lots the zoned ground makes, each with one building, and every zoned square that shows. Filled in by whoever built the world from a drawing (EditableMap.Lots).</summary>
         public List<Lot> Lots = new List<Lot>();
         public List<ZonedSquare> ZonedSquares = new List<ZonedSquare>();
+        /// <summary>Where each lot meets the road, with its driveway (Driveways.Find). Null until somebody asks: the lab does for drawing, and Simulation.Settle for its residents.</summary>
+        public List<Door> Doors;
         public List<StopLine> StopLines = new List<StopLine>();
         public List<ArrowMark> Arrows = new List<ArrowMark>();
         /// <summary>Roads that come in from the edge of the map, where new vehicles arrive.</summary>

@@ -33,6 +33,8 @@ namespace Traffic.Lab
             public bool Modeled;
             /// <summary>The brake lights are on. They stay on until the driver has all but stopped slowing, so they do not flicker.</summary>
             public bool Braking;
+            /// <summary>Parked, and already set down where it stands with its lamps out: there is nothing to do for it until it moves.</summary>
+            public bool Still;
         }
 
         /// <summary>The glows of lamps so far along a vehicle, so far out and so high: the same for every vehicle that size, so they are made once.</summary>
@@ -322,13 +324,19 @@ namespace Traffic.Lab
             foreach (Mesh m in new[] { body, cabin, truckCab, truckBox, truckGlass, bikeLamp, lamp, corner, stopArm }) Object.Destroy(m);
         }
 
-        public void Sync(List<Car> cars, double time, int selectedId)
+        /// <summary>
+        /// Show the vehicles on the road, and those standing on lots or rolling along a driveway
+        /// (Simulation.OffRoad). A resident's car has the same number wherever it is, so it is
+        /// one car here too, and keeps its shape and its color from its driveway to the road and back.
+        /// </summary>
+        public void Sync(List<Car> cars, List<Car> offRoad, double time, int selectedId)
         {
             seen.Clear();
             bool dark = night > 0.5f;
             ring.gameObject.SetActive(false);
-            foreach (Car car in cars)
+            for (int index = 0; index < cars.Count + offRoad.Count; index++)
             {
+                Car car = index < cars.Count ? cars[index] : offRoad[index - cars.Count];
                 seen.Add(car.Id);
                 View v;
                 if (!views.TryGetValue(car.Id, out v))
@@ -336,6 +344,9 @@ namespace Traffic.Lab
                     v = Make(car);
                     views[car.Id] = v;
                 }
+                // A parked car does not change from one frame to the next, and there may be hundreds of them.
+                if (car.Parked && v.Still) continue;
+                v.Still = false;
                 // In a tunnel a car stays in view on the way down, then is out of sight until it comes back up.
                 bool hidden = car.Height < -RoadView.Covered;
                 if (v.Root.activeSelf == hidden) v.Root.SetActive(!hidden);
@@ -355,10 +366,11 @@ namespace Traffic.Lab
                 bool blink = (time * beat + offset) % 1 < 0.5;
                 // Brake lights: on while the driver is slowing down or standing still, and they stay on
                 // through the moments when the foot only eases, as a real driver's do.
+                // A parked car has nobody in it: no brake lights, and nothing lit after dark.
                 bool stopped = car.V < 0.2 && !car.Crashed;
-                v.Braking = stopped || car.A < -0.5 || (v.Braking && car.A < -0.12);
-                SetLamps(v, v.Brakes, v.Braking || dark, v.Braking ? brakeOn : tailOn, brakeOff);
-                Show(v.BrakeGlow, dark, v.Braking ? brakeGlow : tailGlow);
+                v.Braking = !car.Parked && (stopped || car.A < -0.5 || (v.Braking && car.A < -0.12));
+                SetLamps(v, v.Brakes, v.Braking || (dark && !car.Parked), v.Braking ? brakeOn : tailOn, brakeOff);
+                Show(v.BrakeGlow, dark && !car.Parked, v.Braking ? brakeGlow : tailGlow);
 
                 // Turn signals, by day and by night; after a crash, both sides flash.
                 bool hazard = car.Crashed && blink;
@@ -375,7 +387,7 @@ namespace Traffic.Lab
                 }
 
                 // Headlights after dark. A wreck's are out.
-                bool lit = dark && !(car.Crashed && car.CrashMajor);
+                bool lit = dark && !(car.Crashed && car.CrashMajor) && !car.Parked;
                 SetLamps(v, v.Heads, lit, headlight, headlightOff);
                 Show(v.Beam, lit, beamGlow);
 
@@ -389,6 +401,7 @@ namespace Traffic.Lab
                     float size = Mathf.Max(1, (float)car.Len / 4.5f);
                     ring.localScale = new Vector3(size, 1, size);
                 }
+                v.Still = car.Parked;
             }
             gone.Clear();
             foreach (int id in views.Keys) if (!seen.Contains(id)) gone.Add(id);

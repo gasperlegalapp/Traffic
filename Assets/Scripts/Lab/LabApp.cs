@@ -228,10 +228,12 @@ namespace Traffic.Lab
                 drawn = drawing.ToWorld();
             }
             drawn.Lots = drawing.Lots(drawn.ZonedSquares);
+            // Where each lot meets its road, and its driveway: for paving, and for the residents' cars once Drive starts.
+            drawn.Doors = Driveways.Find(drawn);
             StartWorld(drawn);
             // On the player's own map the homes keep cars, which go out to a business and come back (Simulation.Settle).
-            // Not while building, when only a handful of cars drive around, and not in a puzzle, which is scored on its traffic.
-            if (!building && level == null) Sim.Settle();
+            // While building they stay parked on their lots (StayHome, set in Update). Not in a puzzle, which is scored on its traffic.
+            if (level == null) Sim.Settle();
             stars = 0;
             resultShown = false;
             if (level != null)
@@ -774,6 +776,7 @@ namespace Traffic.Lab
             // A level is complete once enough journeys have been made on roads that join every route within the budget.
             if (level != null && !building && stars == 0 && Sim.Arrived >= level.TripsToFinish && routesJoined == level.RouteCount) stars = level.Stars(Sim, drawing.Cost(), world);
             Sim.MaxCars = building ? AmbientCars : 320;
+            Sim.StayHome = building;
             Sim.ArrivalDriver = newDriver;
             Sim.ArrivalVariation = variation;
             Sim.ArrivalTrucks = truckShare;
@@ -817,7 +820,7 @@ namespace Traffic.Lab
             }
 
             roads.Update(Sim.Junctions, Sim.Time);
-            carViews.Sync(Sim.Cars, Sim.Time, selected);
+            carViews.Sync(Sim.Cars, Sim.OffRoad, Sim.Time, selected);
             UpdateSensorLines();
             ShowGhost();
 

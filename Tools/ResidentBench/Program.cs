@@ -65,8 +65,69 @@ public static class Program
         return all.Elapsed.TotalMilliseconds / steps;
     }
 
+    /// <summary>
+    /// A picture of a small town's lots, to check the driveways by eye: roads, each lot and the
+    /// square its building stands on, each driveway, and a car in every parking place.
+    /// </summary>
+    private static void Picture(string file, int blocks)
+    {
+        EditableMap map;
+        double a, b;
+        World world = Town(blocks, out map, out a, out b);
+        world.Doors = Driveways.Find(world);
+        double half = blocks * 4 * Sq + 70, scale = 4;
+        var svg = new System.Text.StringBuilder();
+        Func<double, string> n = v => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        Func<double, double, string> at = (x, y) => n((x + half) * scale) + "," + n((half - y) * scale);
+        svg.Append("<svg xmlns='http://www.w3.org/2000/svg' width='" + n(half * 2 * scale) + "' height='" + n(half * 2 * scale) + "' style='background:#7fa35a'>");
+        foreach (Lane lane in world.Lanes)
+        {
+            var line = new System.Text.StringBuilder();
+            for (double s = 0; s <= lane.Length; s += Math.Min(2, Math.Max(lane.Length, 0.1))) { PathPose p = lane.Path.At(s); line.Append(at(p.X, p.Y) + " "); }
+            PathPose end = lane.Path.At(lane.Length);
+            line.Append(at(end.X, end.Y));
+            svg.Append("<polyline points='" + line + "' fill='none' stroke='#3d4046' stroke-width='" + n(3.66 * scale) + "'/>");
+        }
+        string[] ground = { "", "#8fbf6c", "#a9acae", "#a9acae" }, walls = { "", "#d98a6a", "#6f97d6", "#d9b84a" };
+        foreach (Lot lot in world.Lots)
+        {
+            double h = lot.Size * Sq / 2 - 0.9, bh = lot.Size * Sq / 2 * EditableMap.LotFill[(int)lot.Kind, lot.Size];
+            svg.Append("<rect x='" + n((lot.Middle.X - h + half) * scale) + "' y='" + n((half - lot.Middle.Y - h) * scale) + "' width='" + n(2 * h * scale) + "' height='" + n(2 * h * scale) + "' fill='" + ground[(int)lot.Kind] + "'/>");
+            svg.Append("<rect x='" + n((lot.Middle.X - bh + half) * scale) + "' y='" + n((half - lot.Middle.Y - bh) * scale) + "' width='" + n(2 * bh * scale) + "' height='" + n(2 * bh * scale) + "' fill='" + walls[(int)lot.Kind] + "'/>");
+        }
+        int with = 0, places = 0;
+        foreach (Door door in world.Doors)
+        {
+            if (door.Drive == null) continue;
+            with++;
+            var line = new System.Text.StringBuilder();
+            foreach (Vec v in door.Drive) line.Append(at(v.X, v.Y) + " ");
+            svg.Append("<polyline points='" + line + "' fill='none' stroke='#cfcdc4' stroke-width='" + n(2.7 * scale) + "' stroke-linejoin='round'/>");
+        }
+        foreach (Door door in world.Doors)
+        {
+            if (door.Drive == null) continue;
+            foreach (double along in door.Spots)
+            {
+                places++;
+                PathPose p = Driveways.PoseOn(door, along);
+                svg.Append("<rect x='" + n(-2.25 * scale) + "' y='" + n(-0.95 * scale) + "' width='" + n(4.5 * scale) + "' height='" + n(1.9 * scale) + "' rx='2' fill='#2c5fa8' transform='translate(" + at(p.X, p.Y) + ") rotate(" + n(-p.H * 180 / Math.PI) + ")'/>");
+            }
+            Vec c = door.Drive[0];
+            svg.Append("<circle cx='" + n((c.X + half) * scale) + "' cy='" + n((half - c.Y) * scale) + "' r='3' fill='#e0483f'/>");
+        }
+        svg.Append("</svg>");
+        System.IO.File.WriteAllText(file, "<html><body style='margin:0'>" + svg + "<p style='font:14px sans-serif'>" + world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a driveway, with " + places + " places to park. Red dots: where a car leaves the road.</p></body></html>");
+        Console.WriteLine(world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a driveway, with " + places + " places to park.");
+    }
+
     public static void Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "picture")
+        {
+            Picture(args[1], args.Length > 2 ? int.Parse(args[2]) : 3);
+            return;
+        }
         // Once through first, so that the timings are of code already compiled.
         {
             EditableMap warm;

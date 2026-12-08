@@ -168,6 +168,8 @@ namespace Traffic.Sim
         /// </summary>
         public int Resident = -1, Door = -1;
         public bool DoorAhead;
+        /// <summary>Standing on a lot with nobody in it (one of Simulation.OffRoad): no brake lights, and no lights after dark.</summary>
+        public bool Parked;
         /// <summary>Dropping back to get in behind someone in the lane this driver needs: no faster than this, until then (Simulation.DropBack).</summary>
         public double TuckV, TuckUntil;
         /// <summary>Position on the lane centerline (ignores the sideways offset).</summary>
@@ -381,9 +383,10 @@ namespace Traffic.Sim
         // ---------------------------------------------------------------- cars
 
         /// <summary>Place a car. A null turn picks one at random.</summary>
-        public Car AddCar(int lane, double s, double v = 0, DriverParams drv = null, Turn? turn = null, VehicleKind kind = VehicleKind.Car)
+        public Car AddCar(int lane, double s, double v = 0, DriverParams drv = null, Turn? turn = null, VehicleKind kind = VehicleKind.Car, int number = -1)
         {
-            int id = nextId++;
+            // A resident's car keeps the number it was given, each time it comes out: it is then the same car to look at.
+            int id = number >= 0 ? number : nextId++;
             VehicleSpec spec = VehicleSpec.Of(kind);
             var car = new Car
             {
