@@ -95,18 +95,34 @@ public static class Program
             svg.Append("<rect x='" + n((lot.Middle.X - h + half) * scale) + "' y='" + n((half - lot.Middle.Y - h) * scale) + "' width='" + n(2 * h * scale) + "' height='" + n(2 * h * scale) + "' fill='" + ground[(int)lot.Kind] + "'/>");
             svg.Append("<rect x='" + n((lot.Middle.X - bh + half) * scale) + "' y='" + n((half - lot.Middle.Y - bh) * scale) + "' width='" + n(2 * bh * scale) + "' height='" + n(2 * bh * scale) + "' fill='" + walls[(int)lot.Kind] + "'/>");
         }
-        int with = 0, places = 0;
-        foreach (Door door in world.Doors)
+        int with = 0, places = 0, byAlley = 0, garages = 0;
+        foreach (Alley alley in world.Alleys)
         {
-            if (door.Drive == null) continue;
-            with++;
             var line = new System.Text.StringBuilder();
-            foreach (Vec v in door.Drive) line.Append(at(v.X, v.Y) + " ");
-            svg.Append("<polyline points='" + line + "' fill='none' stroke='#cfcdc4' stroke-width='" + n(2.7 * scale) + "' stroke-linejoin='round'/>");
+            foreach (Vec v in alley.Line) line.Append(at(v.X, v.Y) + " ");
+            svg.Append("<polyline points='" + line + "' fill='none' stroke='#8d8f8a' stroke-width='" + n(3.0 * scale) + "' stroke-linejoin='round' stroke-linecap='round'/>");
         }
         foreach (Door door in world.Doors)
         {
             if (door.Drive == null) continue;
+            with++;
+            if (door.ByAlley) byAlley++;
+            if (door.Garage) garages++;
+            var line = new System.Text.StringBuilder();
+            for (int i = 0; i < door.Drive.Length; i++) if (door.DriveAt[i] >= door.PavedFrom) line.Append(at(door.Drive[i].X, door.Drive[i].Y) + " ");
+            svg.Append("<polyline points='" + line + "' fill='none' stroke='" + (door.ByAlley ? "#bdb9a8" : "#cfcdc4") + "' stroke-width='" + n(2.7 * scale) + "' stroke-linejoin='round'/>");
+            if (door.Leave != null)
+            {
+                // The way out, as a thin line: backing on to the alley, then forwards to the road.
+                var thin = new System.Text.StringBuilder();
+                foreach (Vec v in door.Leave) thin.Append(at(v.X, v.Y) + " ");
+                svg.Append("<polyline points='" + thin + "' fill='none' stroke='#e0483f' stroke-width='1' stroke-dasharray='4 3'/>");
+            }
+        }
+        foreach (Door door in world.Doors)
+        {
+            if (door.Drive == null) continue;
+            if (door.Garage) continue;
             foreach (double along in door.Spots)
             {
                 places++;
@@ -117,8 +133,8 @@ public static class Program
             svg.Append("<circle cx='" + n((c.X + half) * scale) + "' cy='" + n((half - c.Y) * scale) + "' r='3' fill='#e0483f'/>");
         }
         svg.Append("</svg>");
-        System.IO.File.WriteAllText(file, "<html><body style='margin:0'>" + svg + "<p style='font:14px sans-serif'>" + world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a driveway, with " + places + " places to park. Red dots: where a car leaves the road.</p></body></html>");
-        Console.WriteLine(world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a driveway, with " + places + " places to park.");
+        System.IO.File.WriteAllText(file, "<html><body style='margin:0'>" + svg + "<p style='font:14px sans-serif'>" + world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a way in (" + byAlley + " of them by alley, " + garages + " with nowhere to stand), with " + places + " places to park. Red dots: where a car leaves the road. Dark grey: alleys. Broken red: the way out of an alley.</p></body></html>");
+        Console.WriteLine(world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a way in (" + byAlley + " by alley, " + garages + " with nowhere to stand), with " + places + " places to park.");
     }
 
     public static void Main(string[] args)

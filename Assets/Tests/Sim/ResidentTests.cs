@@ -124,7 +124,7 @@ namespace Traffic.Tests
             List<Door> doors = Driveways.Find(world);
             Assert.AreEqual(world.Lots.Count, doors.Count, "every lot in a town of streets has a door");
             var places = new List<KeyValuePair<int, PathPose>>();
-            int with = 0, atTheFront = 0, atTheFrontWith = 0;
+            int with = 0, atTheFront = 0, atTheFrontWith = 0, byAlley = 0, garages = 0;
             foreach (Door door in doors)
             {
                 Lot lot = world.Lots[door.Lot];
@@ -143,40 +143,82 @@ namespace Traffic.Tests
                 Assert.AreEqual(Driveways.Aside, Math.Sqrt((door.Drive[0].X - on.X) * (door.Drive[0].X - on.X) + (door.Drive[0].Y - on.Y) * (door.Drive[0].Y - on.Y)), 0.01);
                 Assert.Less(Math.Abs(Math.Atan2(Math.Sin(Driveways.PoseOn(door, 0.1).H - on.H), Math.Cos(Driveways.PoseOn(door, 0.1).H - on.H))), 0.35);
                 Assert.Greater(door.Spots.Length, 0);
+                if (door.ByAlley) byAlley++;
+                if (door.Garage) garages++;
                 foreach (double along in door.Spots)
                 {
                     PathPose p = Driveways.PoseOn(door, along);
                     Assert.Less(Math.Max(Math.Abs(p.X - lot.Middle.X), Math.Abs(p.Y - lot.Middle.Y)), half + 0.01, "cars park on their own lot");
-                    places.Add(new KeyValuePair<int, PathPose>(door.Lot, p));
+                    // A garage's one place is where cars go out of sight, not somewhere one stands.
+                    if (!door.Garage) places.Add(new KeyValuePair<int, PathPose>(door.Lot, p));
                 }
-                // Not through anybody else's building.
-                foreach (Vec q in door.Drive)
+                // Not through anybody else's building: a driveway keeps a car's width clear, and an alley, which is a tight
+                // fit between two shops, at least never has the middle of a car inside a wall.
+                double clear = door.ByAlley ? 0 : 0.9;
+                foreach (Vec[] line in new[] { door.Drive, door.Back, door.Leave })
                 {
-                    foreach (Lot other in world.Lots)
+                    if (line == null) continue;
+                    foreach (Vec q in line)
                     {
-                        if (other == lot) continue;
-                        double building = other.Size * Sq / 2 * EditableMap.LotFill[(int)other.Kind, other.Size];
-                        Assert.IsFalse(Math.Abs(q.X - other.Middle.X) < building + 0.9 && Math.Abs(q.Y - other.Middle.Y) < building + 0.9, "a driveway through a building");
+                        foreach (Lot other in world.Lots)
+                        {
+                            if (other == lot) continue;
+                            double building = other.Size * Sq / 2 * EditableMap.LotFill[(int)other.Kind, other.Size];
+                            Assert.IsFalse(Math.Abs(q.X - other.Middle.X) < building + clear && Math.Abs(q.Y - other.Middle.Y) < building + clear, "a driveway through a building");
+                        }
                     }
                 }
+                // The way out of an alley ends beside the lane too, further along it, and heading its way.
+                if (door.Leave != null)
+                {
+                    Assert.IsTrue(door.ByAlley);
+                    Assert.Greater(door.OutS, door.S);
+                    PathPose joins = lane.Path.At(door.OutS);
+                    Vec last = door.Leave[door.Leave.Length - 1];
+                    Assert.AreEqual(Driveways.Aside, Math.Sqrt((last.X - joins.X) * (last.X - joins.X) + (last.Y - joins.Y) * (last.Y - joins.Y)), 0.01);
+                    PathPose end = Driveways.PoseOn(door.Leave, door.LeaveAt, door.LeaveAt[door.LeaveAt.Length - 1] - 0.1);
+                    Assert.Less(Math.Abs(Math.Atan2(Math.Sin(end.H - joins.H), Math.Cos(end.H - joins.H))), 0.35);
+                    // It is backed on to from the car's place, and the two lines meet end to end.
+                    Assert.AreEqual(door.Back[0].X, door.Leave[0].X, 1e-6);
+                    Assert.AreEqual(door.Back[0].Y, door.Leave[0].Y, 1e-6);
+                    for (int k = 0; k < door.Spots.Length; k++)
+                    {
+                        PathPose a = Driveways.PoseOn(door, door.Spots[k]), b = Driveways.PoseOn(door.Back, door.BackAt, door.BackSpots[k]);
+                        Assert.AreEqual(a.X, b.X, 0.01);
+                        Assert.AreEqual(a.Y, b.Y, 0.01);
+                    }
+                }
+                else Assert.AreEqual(door.S, door.OutS, 1e-9);
             }
             // And no driveway runs through a car parked on another lot's.
             foreach (Door door in doors)
             {
                 if (door.Drive == null) continue;
-                for (double along = 0; along <= door.DriveAt[door.DriveAt.Length - 1]; along += 1)
+                var lines = new List<KeyValuePair<Vec[], double[]>> { new KeyValuePair<Vec[], double[]>(door.Drive, door.DriveAt) };
+                if (door.Leave != null)
                 {
-                    PathPose p = Driveways.PoseOn(door, along);
-                    foreach (KeyValuePair<int, PathPose> place in places)
+                    lines.Add(new KeyValuePair<Vec[], double[]>(door.Back, door.BackAt));
+                    lines.Add(new KeyValuePair<Vec[], double[]>(door.Leave, door.LeaveAt));
+                }
+                foreach (KeyValuePair<Vec[], double[]> line in lines)
+                {
+                    for (double along = 0; along <= line.Value[line.Value.Length - 1]; along += 1)
                     {
-                        if (place.Key == door.Lot) continue;
-                        Assert.Greater((p.X - place.Value.X) * (p.X - place.Value.X) + (p.Y - place.Value.Y) * (p.Y - place.Value.Y), 1.9 * 1.9, "a driveway through somebody's parked car");
+                        PathPose p = Driveways.PoseOn(line.Key, line.Value, along);
+                        foreach (KeyValuePair<int, PathPose> place in places)
+                        {
+                            if (place.Key == door.Lot) continue;
+                            Assert.Greater((p.X - place.Value.X) * (p.X - place.Value.X) + (p.Y - place.Value.Y) * (p.Y - place.Value.Y), 1.9 * 1.9, "a driveway through somebody's parked car");
+                        }
                     }
                 }
             }
-            TestContext.WriteLine("ACC driveways: " + with + " of " + doors.Count + "; at the front " + atTheFrontWith + " of " + atTheFront);
-            Assert.Greater(atTheFrontWith, atTheFront * 0.85, "nearly every lot beside its road has one");
-            Assert.Greater(with, doors.Count * 0.55);
+            TestContext.WriteLine("ACC driveways: " + with + " of " + doors.Count + "; at the front " + atTheFrontWith + " of " + atTheFront + "; by alley " + byAlley + ", with nowhere to stand " + garages + "; stretches of alley " + world.Alleys.Count);
+            Assert.Greater(atTheFrontWith, atTheFront * 0.85, "nearly every lot beside its road has a driveway of its own");
+            // With alleys, the lots in the middle of a block have a way in too: every lot in this town.
+            Assert.AreEqual(doors.Count, with);
+            Assert.Greater(byAlley, 50);
+            Assert.Greater(world.Alleys.Count, 20);
         }
 
         [Test]
@@ -240,6 +282,66 @@ namespace Traffic.Tests
             Assert.Greater(rolledIn, 100);
             Assert.Greater(backedOut, 100);
             Assert.Greater(parkedAway, 30, "visitors park on a business's driveway too");
+            Assert.AreEqual(0, sim.ResidentsLost);
+            Assert.AreEqual(0, sim.Crashes);
+        }
+
+        [Test]
+        public void ACarLeavesAnAlleyForwards()
+        {
+            // The homes in the middle of a block are reached by alley. Their cars come in along it and park, and to leave
+            // they back out on to it and drive out the way they are facing: none backs the length of an alley.
+            EditableMap map;
+            World world = Town(3, out map);
+            var sim = new Simulation(world, 4) { ArrivalsPerMinute = 0, HomeStay = 120, AwayStay = 80 };
+            sim.Settle();
+            Assert.Greater(sim.Residents.Count(r => sim.Doors[r.Home].ByAlley), 20, "homes on alleys have cars");
+            var backed = new Dictionary<Resident, double>();
+            var where = new Dictionary<Resident, Vec>();
+            int forwards = 0, cameOut = 0, garaged = 0;
+            double furthestBack = 0;
+            for (int i = 0; i < 30 * 700; i++)
+            {
+                sim.Step();
+                foreach (Resident r in sim.Residents)
+                {
+                    bool driving = r.State == ResidentState.Out || r.State == ResidentState.Back;
+                    Door at = driving || (r.State == ResidentState.Away && r.Place < 0) ? null : sim.Doors[r.State == ResidentState.Home ? r.Home : r.Place];
+                    if (driving)
+                    {
+                        Vec was;
+                        if (where.TryGetValue(r, out was))
+                        {
+                            // Just come out on to the road: where its way out ended.
+                            cameOut++;
+                            Assert.Less(Math.Sqrt((was.X - r.Car.X) * (was.X - r.Car.X) + (was.Y - r.Car.Y) * (was.Y - r.Car.Y)), 1.0, "it comes on to the road where it was standing");
+                            where.Remove(r);
+                        }
+                        backed.Remove(r);
+                        continue;
+                    }
+                    if (r.OffAt < 0)
+                    {
+                        if (at != null && at.Garage && r.Roll == 0 && !r.Leaving) garaged++;
+                        continue;
+                    }
+                    if (r.Leaving) where[r] = new Vec(r.Standing.X, r.Standing.Y);
+                    if (at == null || at.Leave == null) continue;
+                    if (r.Roll == -1)
+                    {
+                        double had;
+                        backed.TryGetValue(r, out had);
+                        backed[r] = had + 2.5 * Simulation.Dt;
+                        furthestBack = Math.Max(furthestBack, backed[r]);
+                    }
+                    if (r.Roll == 2) forwards++;
+                }
+            }
+            TestContext.WriteLine("ACC alleys: came out " + cameOut + ", steps going out forwards " + forwards + ", furthest backed " + furthestBack.ToString("0.0") + " m, steps in a garage " + garaged + ", lost " + sim.ResidentsLost + ", crashes " + sim.Crashes);
+            Assert.Greater(cameOut, 150);
+            Assert.Greater(forwards, 1000);
+            Assert.Less(furthestBack, 40, "only out of its own place and on to the alley");
+            Assert.Greater(garaged, 0, "a shop with nowhere to stand takes cars out of sight");
             Assert.AreEqual(0, sim.ResidentsLost);
             Assert.AreEqual(0, sim.Crashes);
         }

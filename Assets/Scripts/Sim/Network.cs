@@ -265,6 +265,8 @@ namespace Traffic.Sim
         public List<ZonedSquare> ZonedSquares = new List<ZonedSquare>();
         /// <summary>Where each lot meets the road, with its driveway (Driveways.Find). Null until somebody asks: the lab does for drawing, and Simulation.Settle for its residents.</summary>
         public List<Door> Doors;
+        /// <summary>The alleys that lots too deep for a driveway of their own are reached by, for paving (Driveways.Find fills it in with Doors).</summary>
+        public List<Alley> Alleys = new List<Alley>();
         public List<StopLine> StopLines = new List<StopLine>();
         public List<ArrowMark> Arrows = new List<ArrowMark>();
         /// <summary>Roads that come in from the edge of the map, where new vehicles arrive.</summary>

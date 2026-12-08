@@ -8,8 +8,8 @@ namespace Traffic.Lab
     /// <summary>
     /// Draws the zones: the squares the player has painted, tinted in the zone's color (red for
     /// residential, blue for commercial, yellow for industrial, as they chose), a patch of
-    /// ground under each lot, a driveway of concrete from the road to each lot that has one, and
-    /// one building standing on every lot.
+    /// ground under each lot, a driveway of concrete from the road to each lot that has one, the
+    /// alleys that the lots deeper in share, and one building standing on every lot.
     /// The buildings are Kenney's City Kit models, and others made in code to stand beside them
     /// (Tools/BakeArt/made.py: row houses, towers of homes, gas stations, restaurants, offices,
     /// workshops, factories), all baked into the art file by Tools/BakeArt/bake.py: named for their
@@ -82,29 +82,22 @@ namespace Traffic.Lab
             // Driveways: a strip of concrete from the edge of the road on to the lot and in beside its building, as far
             // as cars park (Driveways, in the simulation, says where). It lies just over the lawn. Where the strip would
             // reach on to the road it is held back to the road's edge, so the mouth is flush with it and the paint is not covered.
+            // Alleys, which the lots too deep for a driveway share, are a little wider and a shade darker, and each stretch
+            // is paved once; a lot on one has only its own turning in paved as a driveway.
             if (world.Doors != null)
             {
                 var drives = new SurfaceBuilder(5);
-                const double halfWide = 1.35, roadEdge = NetworkBuilder.LaneW / 2 + 0.25;
+                var alleys = new SurfaceBuilder(5);
                 foreach (Door door in world.Doors)
                 {
                     if (door.Drive == null) continue;
-                    LanePath lane = world.Lanes[door.Lane].Path;
-                    Vec[] left = Geo.Offset(door.Drive, halfWide), right = Geo.Offset(door.Drive, -halfWide);
-                    foreach (Vec[] edge in new[] { left, right })
-                    {
-                        for (int i = 0; i < edge.Length; i++)
-                        {
-                            Projection on = lane.Project(edge[i].X, edge[i].Y);
-                            if (on.D >= roadEdge) continue;
-                            PathPose at = lane.At(on.S);
-                            // Out to the edge, on the side of the lane the lot is on.
-                            edge[i] = new Vec(at.X + System.Math.Sin(at.H) * door.Side * roadEdge, at.Y - System.Math.Cos(at.H) * door.Side * roadEdge);
-                        }
-                    }
-                    drives.Strip(left, right, 0.045f);
+                    var own = new List<Vec>();
+                    for (int i = 0; i < door.Drive.Length; i++) if (door.DriveAt[i] >= door.PavedFrom) own.Add(door.Drive[i]);
+                    Pave(drives, world, own, 1.35, door.ByAlley ? -1 : door.Lane, door.Side, 0.045f);
                 }
+                foreach (Alley alley in world.Alleys) Pave(alleys, world, alley.Line, 1.6, alley.Lane, alley.Side, 0.042f);
                 if (!drives.Empty) MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
+                if (!alleys.Empty) MeshKit.Spawn("Alleys", alleys.Build(), MeshKit.Lit(MeshKit.Hex(0x8f8f8a), 0.05f), root, false);
             }
 
             // The buildings.
@@ -141,6 +134,35 @@ namespace Traffic.Lab
                 }
                 go.transform.rotation = MeshKit.Heading(lot.Facing);
             }
+        }
+
+        /// <summary>
+        /// A strip of pavement along a line, so wide each side of it. Where it would reach on to
+        /// the road it opens on to (a lane, and the side of that lane it is on; -1 for none) its
+        /// edge is held back to the road's edge.
+        /// </summary>
+        private static void Pave(SurfaceBuilder builder, World world, IList<Vec> line, double halfWide, int lane, int side, float height)
+        {
+            if (line.Count < 2) return;
+            var middle = new List<Vec>(line);
+            Vec[] left = Geo.Offset(middle, halfWide), right = Geo.Offset(middle, -halfWide);
+            if (lane >= 0)
+            {
+                LanePath path = world.Lanes[lane].Path;
+                const double roadEdge = NetworkBuilder.LaneW / 2 + 0.25;
+                foreach (Vec[] edge in new[] { left, right })
+                {
+                    for (int i = 0; i < edge.Length; i++)
+                    {
+                        Projection on = path.Project(edge[i].X, edge[i].Y);
+                        if (on.D >= roadEdge) continue;
+                        PathPose at = path.At(on.S);
+                        // Out to the edge, on the side of the lane the lot is on.
+                        edge[i] = new Vec(at.X + System.Math.Sin(at.H) * side * roadEdge, at.Y - System.Math.Cos(at.H) * side * roadEdge);
+                    }
+                }
+            }
+            builder.Strip(left, right, height);
         }
 
         /// <summary>Flat squares on the ground, each a color of its own, gathered into one mesh.</summary>
