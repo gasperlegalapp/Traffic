@@ -223,6 +223,13 @@ namespace Traffic.Ui
         /// lane that was (0 at the left of the traffic) and how many lanes leave that end. -1 if not.
         /// </summary>
         private int fromLane = -1, fromLanes;
+        /// <summary>
+        /// The stretch last laid of the road being drawn came out running the other way from the
+        /// way it was drawn, back toward where the road started (EditableMap.TurnedRound): the
+        /// stretches that follow are laid that way round too. routeTurned is the same for the
+        /// stretch last tried, and checkedTurned for the one the ghost shows.
+        /// </summary>
+        private bool turned, routeTurned, checkedTurned;
         /// <summary>The way the player has pointed a curve to set off, when they have.</summary>
         private bool hasAim;
         private double aim;
@@ -575,6 +582,7 @@ namespace Traffic.Ui
                 ownAim = false;
                 laneStart = false;
                 fromLane = -1;
+                turned = false;
                 // Started on a lane's arrow at the end of a road: the road is built on from that lane.
                 stroke = null;
                 strokeTie = -1;
@@ -638,6 +646,7 @@ namespace Traffic.Ui
             // Built on from a lane, or ended on one lane's ring: the road starts or ends where that lane is.
             refused = AddRoute(end, curved, via, true, out built, out meets);
             if (refused != null) return false;
+            turned = routeTurned;
             laneStart = false;
             fromLane = -1;
             strokeTie = -1;
@@ -718,7 +727,13 @@ namespace Traffic.Ui
             int tieFrom, tieTo;
             Ties(end, out tieFrom, out tieTo);
             List<Vec> route = Route(end, curved);
-            if (route.Count == 2) return map.TryAdd(start, end, type, commit, curved ? via : (Vec?)null, Over(end, curved, via), out line, out meets, tieFrom, tieTo);
+            routeTurned = false;
+            if (route.Count == 2)
+            {
+                string single = map.TryAdd(start, end, type, commit, curved ? via : (Vec?)null, Over(end, curved, via), out line, out meets, tieFrom, tieTo, turned);
+                routeTurned = single == null && map.TurnedRound;
+                return single;
+            }
             EditableMap work = map.Clone();
             var all = new List<Vec>();
             meets = new List<Vec>();
@@ -729,12 +744,14 @@ namespace Traffic.Ui
                 Vec[] part;
                 List<Vec> partMeets;
                 bool last = i + 2 == route.Count;
-                string problem = work.TryAdd(from, route[i + 1], type, true, null, work.LevelOver(from, route[i + 1], type, null, level), out part, out partMeets, i == 0 ? tieFrom : -1, last ? tieTo : -1);
+                string problem = work.TryAdd(from, route[i + 1], type, true, null, work.LevelOver(from, route[i + 1], type, null, level), out part, out partMeets, i == 0 ? tieFrom : -1, last ? tieTo : -1, turned || routeTurned);
                 if (problem != null)
                 {
                     meets = null;
+                    routeTurned = false;
                     return problem;
                 }
+                routeTurned = work.TurnedRound;
                 for (int k = all.Count == 0 ? 0 : 1; k < part.Length; k++) all.Add(part[k]);
                 meets.AddRange(partMeets);
                 from = part[part.Length - 1];
@@ -1942,7 +1959,12 @@ namespace Traffic.Ui
             int tieFrom, tieTo;
             Ties(end, out tieFrom, out tieTo);
             List<Vec> route = Route(end, curved);
-            string problem = behind ? TooSharp : Checked(end, () => AddRoute(end, curved, via, false, out checkedLine, out checkedMeets));
+            string problem = behind ? TooSharp : Checked(end, () =>
+            {
+                string answer = AddRoute(end, curved, via, false, out checkedLine, out checkedMeets);
+                checkedTurned = routeTurned;
+                return answer;
+            });
             bool good = problem == null;
 
             if (shape == Curve && reach > 1)
@@ -1968,7 +1990,8 @@ namespace Traffic.Ui
                 // A curve is drawn as pointed out, which is finer than the map's own tracing of it, unless it has been pulled aside.
                 // (One built on from a lane starts beside the point, where the lane is: the map's line shows that.)
                 bool asPointed = !laid || (curved && tieFrom < 0 && tieTo < 0 && route.Count == 2 && Aside(path, checkedMeets) < 0.5);
-                Ghost.Road(asPointed ? path : checkedLine, type.Width, type.OneWay, good);
+                // Its arrows run the way its traffic will, which at a split may be back toward where it was started.
+                Ghost.Road(asPointed ? path : checkedLine, type.Width, type.OneWay, good, good && checkedTurned);
                 if (laid)
                 {
                     // An end that has been taken to a corner or a junction close by is pinned there.
@@ -2004,6 +2027,7 @@ namespace Traffic.Ui
                     string what = Ft(length) + " of " + Lower(RoadType.GroupNames[type.Group]) + "  ·  " + lanes + (level > 0 ? " on a bridge" : level < 0 ? " in a tunnel" : "");
                     if (curved && EditableMap.IsCurve(start, via, end)) what += "  ·  radius " + Ft(EditableMap.CurveRadius(start, via, end));
                     if (map.OnEdge(end) && !caught) what += "  ·  to the edge of the map";
+                    if (checkedTurned) what += "  ·  runs toward its start, into the open lane";
                     Tag(Money(cost), what);
                 }
             }

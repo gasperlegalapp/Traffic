@@ -291,6 +291,7 @@ internal static class Scenes
             new Scene("Two lanes become one", h => h.Lay("s1x2", -8, 0, 0, 0).Lay("s1", 0, 0, 8, 0), -2, 0, 3.5),
             new Scene("Four lanes one way run into an avenue", h => h.Lay("a4p", -8, 0, 0, 0).Lay("h4", 8, 0, 0, 0), 0, 0, 4),
             new Scene("A two-way street divides into two one-way streets", h => h.Lay("s2", -8, 0, 0, 0).Lay("s1", 0, 0, 3, -3).Lay("s1", 3, -3, 8, -3).Lay("s1", 8, 2, 2, 2).Lay("s1", 2, 2, 0, 0), 1, 0, 3),
+            new Scene("Both roads drawn away from the split: the second turns round", h => h.Road("s2").Clicks(-8, 0, 0, 0).Road("s1").Clicks(0, 0, 3, -3, 8, -3).Road("s1").Clicks(0, 0, 2, 2, 5, 2, 8, 2), 1, 0, 3),
             new Scene("Divides and comes back together", h => h.Road("s2").Clicks(-8, 0, -4, 0).Road("s1").Clicks(-4, 0, -2, 2, 2, 2, 4, 0).Road("s2").Clicks(4, 0, 8, 0).Road("s1").Clicks(4, 0, 2, -2, -2, -2, -4, 0), 0, 0, 5.5),
             new Scene("A two-way street goes on as one-way", h => h.Road("s2").Clicks(-8, 0, 0, 0).Road("s1").Clicks(0, 0, 8, 0), 0, 0, 2.5),
             new Scene("A one-way curve sweeps in to join a street before its corner", h => h.Road("s2").Clicks(-8, 0, 4, 0, 4, -7).Road("s1", Curve).Clicks(-4, 6, -4, 4, -1, 0), 0, 1, 4),

@@ -364,7 +364,7 @@ namespace Traffic.Ui
         /// of a two-way road, and arrows running along it the way its traffic will (see Run).
         /// Red, and still, when it cannot be built.
         /// </summary>
-        public void Road(IReadOnlyList<Vec> line, double width, bool oneWay, bool good)
+        public void Road(IReadOnlyList<Vec> line, double width, bool oneWay, bool good, bool backward = false)
         {
             if (line.Count < 2 || Length(line) < 0.5) return;
             uint lit = good ? Lit : LitBad, soft = (lit & 0x00FFFFFF) | 0x66000000, clear = lit & 0x00FFFFFF;
@@ -378,7 +378,8 @@ namespace Traffic.Ui
             if (!good) return;
             if (oneWay)
             {
-                flows.Add(new Flow { Line = Copy(line, false), Size = Math.Max(Math.Min(width * 0.3, 3.4), AtLeast(1.5, 7)) });
+                // Backward: a one-way road whose traffic will run from the end of the line to its start.
+                flows.Add(new Flow { Line = Copy(line, backward), Size = Math.Max(Math.Min(width * 0.3, 3.4), AtLeast(1.5, 7)) });
                 return;
             }
             // From far out the road is only a few pixels wide, and arrows going both ways along it would lie on top of each other.

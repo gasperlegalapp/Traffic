@@ -262,6 +262,112 @@ namespace Traffic.Tests
             Assert.IsNull(shut.TryAdd(P(8 * Sq, 0), P(0, 0), T("s1"), false));
         }
 
+        /// <summary>Whether the one-way piece between two points of the grid carries traffic from the first to the second.</summary>
+        private static bool Runs(EditableMap map, double x0, double y0, double x1, double y1)
+        {
+            foreach (EditSegment s in map.Segments)
+            {
+                if (!s.Type.OneWay) continue;
+                Vec a = map.Nodes[s.A], b = map.Nodes[s.B];
+                if (Math.Abs(a.X - x0 * Sq) < 4 && Math.Abs(a.Y - y0 * Sq) < 4 && Math.Abs(b.X - x1 * Sq) < 4 && Math.Abs(b.Y - y1 * Sq) < 4) return true;
+            }
+            return false;
+        }
+
+        [Test]
+        public void ARoadDrawnAwayFromASplitIsTurnedRoundToTakeTheOpenLane()
+        {
+            // "make the game turn the road around itself at a split": one lane of a two-way street has gone off as a
+            // one-way road, and the next road is started at the same point and drawn away from it. As drawn it would
+            // leave too, on the lane already taken, with the lane that sets out fed by nothing.
+            EditableMap map = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3);
+            Assert.IsFalse(map.TurnedRound, "the first road off takes the lane that arrives, as drawn");
+            Assert.IsNull(map.TryAdd(P(0, 0), P(8 * Sq, 0), T("s1"), true));
+            Assert.IsTrue(map.TurnedRound);
+            Assert.IsTrue(Runs(map, 8, 0, 0, 0), "it brings traffic in");
+            World world = map.ToWorld();
+            Assert.AreEqual(0, world.Nodes.Count(n => n.Controlled), "no light and no signs");
+            Assert.AreEqual(0, map.Faults().Count);
+            Assert.AreEqual(0, Crashes(world, 2, 200));
+            // It is the same map as if the road had been drawn from its far end.
+            Assert.AreEqual(Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3, "s1", 8, 0, 0, 0).Serialize(), map.Serialize());
+            Assert.AreEqual(map.Serialize(), EditableMap.Parse(map.Serialize()).Serialize(), "and it reads back");
+
+            // The line it follows is still given from the first point to the second, for whoever is drawing it.
+            EditableMap again = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3);
+            Vec[] line;
+            List<Vec> meets;
+            Assert.IsNull(again.TryAdd(P(0, 0), P(8 * Sq, 0), T("s1"), false, null, 0, out line, out meets));
+            Assert.IsTrue(again.TurnedRound);
+            Assert.Less(line[0].X, 5);
+            Assert.Greater(line[line.Length - 1].X, 8 * Sq - 5);
+
+            // The other way about: the road that comes in is there, and the next is drawn in to the same point.
+            EditableMap mirror = Map("s2", -8, 0, 0, 0, "s1", 8, 0, 0, 0);
+            Assert.IsNull(mirror.TryAdd(P(3 * Sq, -3 * Sq), P(0, 0), T("s1"), true));
+            Assert.IsTrue(mirror.TurnedRound);
+            Assert.IsTrue(Runs(mirror, 0, 0, 3, -3), "it takes traffic away");
+            Assert.AreEqual(0, mirror.Faults().Count);
+            Assert.AreEqual(0, mirror.ToWorld().Nodes.Count(n => n.Controlled));
+
+            // A road of the same kind that leads nowhere yet, met head on, turns with it.
+            EditableMap loose = Map("s2", -8, 0, 0, 0, "s1", 8, 0, 0, 0, "s1", 8, -4, 4, -4);
+            Assert.IsNull(loose.TryAdd(P(4 * Sq, -4 * Sq), P(0, 0), T("s1"), true));
+            Assert.IsTrue(loose.TurnedRound);
+            Assert.IsTrue(Runs(loose, 0, 0, 4, -4) && Runs(loose, 4, -4, 8, -4), "the whole road runs away from the split");
+            Assert.AreEqual(0, loose.Faults().Count);
+            Assert.AreEqual(0, Crashes(loose.ToWorld(), 3, 200));
+        }
+
+        [Test]
+        public void ARoadIsOnlyTurnedRoundWhereThatIsPlainlyMeant()
+        {
+            // With a lane open each way, the road runs as drawn: away from the point it leaves, toward it it arrives.
+            EditableMap open = Map("s2", -8, 0, 0, 0);
+            Assert.IsNull(open.TryAdd(P(0, 0), P(8 * Sq, 0), T("s1"), true));
+            Assert.IsFalse(open.TurnedRound);
+            Assert.IsTrue(Runs(open, 0, 0, 8, 0));
+            // With every lane spoken for both ways, it doubles up on one as before, as drawn.
+            EditableMap full = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3, "s1", 8, 0, 0, 0);
+            if (full.TryAdd(P(0, 0), P(3 * Sq, 3 * Sq), T("s1"), true) == null)
+            {
+                Assert.IsFalse(full.TurnedRound);
+                Assert.IsTrue(Runs(full, 0, 0, 3, 3));
+            }
+            // A one-way road is not a split: two roads may still be drawn away from its end as a fork in the making.
+            EditableMap fork = Map("h2", -8, 0, 0, 0, "h1", 0, 0, 8, 2);
+            Assert.IsNull(fork.TryAdd(P(0, 0), P(8 * Sq, -2 * Sq), T("h1"), true));
+            Assert.IsFalse(fork.TurnedRound);
+            // Nor are plain roads touched: a one-way street off a two-way street, an exit from a highway.
+            EditableMap plain = Map("s2", -8, 0, 8, 0);
+            Assert.IsNull(plain.TryAdd(P(0, 0), P(0, 6 * Sq), T("s1"), true));
+            Assert.IsFalse(plain.TurnedRound);
+            Assert.IsTrue(Runs(plain, 0, 0, 0, 6));
+            // Turning it round must not break what it runs to: here the far end is the start of a road that leads on,
+            // and as drawn the two are one road.
+            EditableMap on = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3, "s1", 8, 0, 14, 0, "s2", 14, 0, 14, 6, "s2", 14, 0, 14, -6);
+            Assert.IsNull(on.TryAdd(P(0, 0), P(8 * Sq, 0), T("s1"), true));
+            Assert.IsFalse(on.TurnedRound, "the road beyond is tied in to a junction and keeps its way");
+            Assert.IsTrue(Runs(on, 0, 0, 8, 0));
+        }
+
+        [Test]
+        public void TheDirectionThatComesInByTunnelIsJoinedWithNoIntersection()
+        {
+            // The player's own drawing: one lane of the street off as a road by itself, the other direction brought in under it.
+            EditableMap map = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3);
+            Assert.IsNull(map.TryAdd(P(8 * Sq, 0), P(0, 0), T("s1"), true, null, -1));
+            World world = map.ToWorld();
+            Assert.AreEqual(0, world.Nodes.Count(n => n.Controlled), "no light and no signs");
+            Assert.AreEqual(0, map.Faults().Count);
+            Assert.AreEqual(0, Crashes(world, 2, 200));
+            // And drawn away from the split, the tunnel is turned round like any other road.
+            EditableMap away = Map("s2", -8, 0, 0, 0, "s1", 0, 0, 3, -3);
+            Assert.IsNull(away.TryAdd(P(0, 0), P(8 * Sq, 0), T("s1"), true, null, -1));
+            Assert.IsTrue(away.TurnedRound);
+            Assert.AreEqual(map.Serialize(), away.Serialize());
+        }
+
         [Test]
         public void TheTowersOfATownStillCarryTrafficOnEverySeedThatOnceCrashed()
         {

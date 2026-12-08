@@ -649,36 +649,20 @@ namespace Traffic.Sim
         /// 0 at the left of its traffic (see EditSegment.LaneAtA). The road then starts or ends
         /// where that lane is, and the other lanes are left to be built on in their turn.
         /// </remarks>
-        public string TryAdd(Vec p, Vec q, RoadType type, bool commit, Vec? through, int level, out Vec[] line, out List<Vec> meets, int laneFrom = -1, int laneTo = -1)
+        public string TryAdd(Vec p, Vec q, RoadType type, bool commit, Vec? through, int level, out Vec[] line, out List<Vec> meets, int laneFrom = -1, int laneTo = -1, bool carriesOn = false)
         {
             line = null;
             meets = null;
-            EditableMap work = null;
-            string error = null;
-            // As drawn first. If there is no room for that, try with whatever lands close beside a point of the map going
-            // through the point: first only what is very close, then from further off.
-            foreach (double beside in new[] { 0.0, 24, 40 })
-            {
-                EditableMap attempt = Clone();
-                // Make sure the result can actually be built before accepting it.
-                string problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
-                if (problem != null && attempt.tiedOfItsOwn)
-                {
-                    // Joining lanes nobody asked to have joined must never be why a road cannot be built: do without.
-                    attempt = Clone();
-                    attempt.NoTiesOfItsOwn = true;
-                    problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
-                    attempt.NoTiesOfItsOwn = false;
-                }
-                if (problem == null)
-                {
-                    work = attempt;
-                    break;
-                }
-                if (error == null) error = problem;
-                if (level != 0 || (problem != NoRoom && problem != TooSharpCorner && problem != TooNearCorner)) break;
-            }
+            TurnedRound = false;
+            string error;
+            EditableMap work = Laid(p, q, type, through, level, laneFrom, laneTo, out error);
             if (work == null) return error;
+            EditableMap turned = RunTheOtherWay(work, p, q, type, through, level, carriesOn);
+            if (turned != null)
+            {
+                work = turned;
+                TurnedRound = true;
+            }
             var along = new List<Vec>();
             meets = new List<Vec>();
             for (int i = work.Segments.Count - work.laid; i < work.Segments.Count; i++)
@@ -694,6 +678,12 @@ namespace Traffic.Sim
                 Vec offFrom = work.OffAt(head, head.A), offTo = work.OffAt(tail, tail.B);
                 if (offFrom.X != 0 || offFrom.Y != 0 || offTo.X != 0 || offTo.Y != 0) along = new List<Vec>(Displaced(along.ToArray(), offFrom, offTo));
             }
+            // Whichever way it runs, the line is given the way it was drawn, from the first point to the second.
+            if (TurnedRound)
+            {
+                along.Reverse();
+                meets.Reverse();
+            }
             line = along.ToArray();
             if (commit)
             {
@@ -701,6 +691,147 @@ namespace Traffic.Sim
                 Segments = work.Segments;
             }
             return null;
+        }
+
+        /// <summary>
+        /// The map with a road added from one point to another, or null and the reason. As drawn
+        /// first; if there is no room for that, with whatever lands close beside a point of the
+        /// map going through the point: first only what is very close, then from further off.
+        /// </summary>
+        private EditableMap Laid(Vec p, Vec q, RoadType type, Vec? through, int level, int laneFrom, int laneTo, out string error)
+        {
+            error = null;
+            foreach (double beside in new[] { 0.0, 24, 40 })
+            {
+                EditableMap attempt = Clone();
+                // Make sure the result can actually be built before accepting it.
+                string problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
+                if (problem != null && attempt.tiedOfItsOwn)
+                {
+                    // Joining lanes nobody asked to have joined must never be why a road cannot be built: do without.
+                    attempt = Clone();
+                    attempt.NoTiesOfItsOwn = true;
+                    problem = attempt.Add(p, q, type, through, level, beside, laneFrom, laneTo) ?? attempt.Unbuildable(this);
+                    attempt.NoTiesOfItsOwn = false;
+                }
+                if (problem == null) return attempt;
+                if (error == null) error = problem;
+                if (level != 0 || (problem != NoRoom && problem != TooSharpCorner && problem != TooNearCorner)) break;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the road last asked for with TryAdd runs the other way from the way it was
+        /// drawn, from the second point to the first: see RunTheOtherWay.
+        /// </summary>
+        public bool TurnedRound { get; private set; }
+
+        /// <summary>
+        /// A one-way road runs the way it was drawn, except where that plainly cannot be what was
+        /// meant. At a point where roads are built on from the lanes of another, a road drawn
+        /// away from the point takes on traffic arriving there and one drawn to it brings traffic
+        /// in. When every lane going its way is already spoken for there, and a lane going the
+        /// other way is still open, the road is turned round to take that one: the player asked
+        /// for "the game to turn the road around itself at a split", having had to start such a
+        /// road from its far end. A road of the same kind that it then meets head on, and that
+        /// leads nowhere yet, is turned with it. And the next stretch of a road that was turned
+        /// (carriesOn, which the pen passes) is laid the same way round where that leaves fewer
+        /// places traffic cannot get through. It is only done where the result can be built, and
+        /// never where it would leave more such places than the road as drawn.
+        /// Returns the map with the road the other way round, or null to keep it as drawn.
+        /// </summary>
+        private EditableMap RunTheOtherWay(EditableMap asDrawn, Vec p, Vec q, RoadType type, Vec? through, int level, bool carriesOn)
+        {
+            if (!type.OneWay || asDrawn.laid == 0) return null;
+            EditSegment head = asDrawn.Segments[asDrawn.Segments.Count - asDrawn.laid], tail = asDrawn.Segments[asDrawn.Segments.Count - 1];
+            int startWas = asDrawn.Doubled(head, head.A), endWas = asDrawn.Doubled(tail, tail.B);
+            int faultsWas = -1;
+            if (startWas <= 0 && endWas <= 0)
+            {
+                if (!carriesOn) return null;
+                faultsWas = asDrawn.Faults().Count;
+                if (faultsWas == 0) return null;
+            }
+            string unused;
+            EditableMap other = Laid(q, p, type, through, level, -1, -1, out unused);
+            if (other == null || other.laid == 0) return null;
+            EditableMap carried = other.Clone();
+            carried.laid = other.laid;
+            if (carried.CarryRound() && carried.Unbuildable(this) == null) other = carried;
+            head = other.Segments[other.Segments.Count - other.laid];
+            tail = other.Segments[other.Segments.Count - 1];
+            int startNow = other.Doubled(tail, tail.B), endNow = other.Doubled(head, head.A);
+            // A point that was a split with the road as drawn has to be one still.
+            if ((startWas >= 0 && startNow < 0) || (endWas >= 0 && endNow < 0)) return null;
+            int was = Math.Max(startWas, 0) + Math.Max(endWas, 0), now = Math.Max(startNow, 0) + Math.Max(endNow, 0);
+            if (faultsWas < 0) faultsWas = asDrawn.Faults().Count;
+            int faultsNow = other.Faults().Count;
+            bool better = now < was && faultsNow <= faultsWas;
+            if (carriesOn && now <= was && faultsNow < faultsWas) better = true;
+            return better ? other : null;
+        }
+
+        /// <summary>
+        /// How many other roads at a point were built on from the very lanes a piece of road was,
+        /// going the same way: none where it took a lane that was open. -1 if the point is not
+        /// one where roads are built on from lanes, or the piece is the road they are built on from.
+        /// </summary>
+        private int Doubled(EditSegment piece, int node)
+        {
+            SplitJoin split = SplitAt(node);
+            Branch mine = split == null ? null : split.Branches.Find(b => b.Road == piece);
+            if (mine == null) return -1;
+            int doubled = 0;
+            foreach (Branch b in split.Branches)
+            {
+                if (b != mine && b.Out == mine.Out && b.First < mine.First + mine.Lanes && mine.First < b.First + b.Lanes) doubled++;
+            }
+            return doubled;
+        }
+
+        /// <summary>
+        /// Turn round, with the road just laid, the road of its own kind that it meets head to
+        /// head or tail to tail at either end, where that road leads nowhere yet: it goes on, by
+        /// way of nothing but more of the same road, to an end with nothing joined to it. A road
+        /// that is tied in to anything else is left as its player drew it. Returns whether any was.
+        /// </summary>
+        private bool CarryRound()
+        {
+            EditSegment head = Segments[Segments.Count - laid], tail = Segments[Segments.Count - 1];
+            bool any = CarryRoundFrom(head, head.A);
+            if (CarryRoundFrom(tail, tail.B)) any = true;
+            return any;
+        }
+
+        private bool CarryRoundFrom(EditSegment piece, int node)
+        {
+            var chain = new List<EditSegment>();
+            EditSegment last = piece;
+            int at = node;
+            while (true)
+            {
+                List<EditSegment> here = RoadsAt(at);
+                if (here.Count == 1) break;
+                if (here.Count != 2 || chain.Count > Segments.Count) return false;
+                EditSegment next = here[0] == last ? here[1] : here[0];
+                if (next == piece || next.Type.Id != piece.Type.Id || next.Ring || next.Locked || next.A == next.B) return false;
+                if (TieAt(next, at) != 0 || TieAt(last, at) != 0) return false;
+                // The first has to meet the new road head on, and the rest to carry on from one another.
+                bool headOn = (last.A == at) == (next.A == at);
+                if (headOn != (chain.Count == 0)) return false;
+                chain.Add(next);
+                at = next.A == at ? next.B : next.A;
+                last = next;
+            }
+            foreach (EditSegment s in chain)
+            {
+                Flip(s);
+                // Its added lanes stay on the right of its traffic, and its lanes work out their turns afresh.
+                foreach (ExtraLane x in s.Extras) x.Forward = !x.Forward;
+                s.TurnsAtA = s.TurnsAtB = null;
+            }
+            return chain.Count > 0;
         }
 
         /// <summary>How many pieces the road last added was laid in: they are the last of the segments.</summary>
@@ -3722,7 +3853,9 @@ namespace Traffic.Sim
             if (SplitAt(node) != null) return false;
             List<EditSegment> here = RoadsAt(node);
             if (here.Count < 2 || here.Count > 4 || CarriesOn(here, node)) return false;
-            foreach (EditSegment s in here) if (s.Ring || s.A == s.B || s.Level != 0) return false;
+            // (A bridge or a tunnel is on the ground where it ends, and joins lane for lane like any other road: the
+            // player's own drawing brought the other direction in by tunnel.)
+            foreach (EditSegment s in here) if (s.Ring || s.A == s.B) return false;
             var was = new int[here.Count];
             for (int i = 0; i < here.Count; i++) was[i] = TieAt(here[i], node);
             Action<EditSegment, int> tie = (s, value) =>
