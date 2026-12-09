@@ -36,6 +36,39 @@ namespace Traffic.Sim
         /// <summary>Whether its front is open toward its road. False if another lot lies all along its front, as when homes are zoned behind a row of shops.</summary>
         public bool Fronts = true;
 
+        /// <summary>
+        /// Where the building stands and how big it is next to what it would be: the middle of
+        /// its square and 1, unless Driveways has moved it to make room for cars in front of it
+        /// or beside it, or to keep it off a road that reaches over the edge of its square.
+        /// </summary>
+        public Vec Stand;
+        public double Scale = 1;
+
+        /// <summary>How big across the ground a building of one unit is on this lot.</summary>
+        public double Unit => Size * EditableMap.ZoneSquare * EditableMap.LotFill[(int)Kind, Math.Max(1, Math.Min(Size, 3))] * Scale;
+
+        /// <summary>The ground its building covers: two opposite corners.</summary>
+        public void Building(out double x0, out double y0, out double x1, out double y1)
+        {
+            double[] fp = Footprints.Of(Kind, Size, Seed);
+            double unit = Unit;
+            int q = Quarter;
+            double ux = q == 0 ? 1 : q == 2 ? -1 : 0, uy = q == 1 ? 1 : q == 3 ? -1 : 0, wx = -uy, wy = ux;
+            x0 = y0 = double.MaxValue;
+            x1 = y1 = double.MinValue;
+            foreach (double t in new[] { fp[0], fp[1] })
+            {
+                foreach (double a in new[] { fp[2], fp[3] })
+                {
+                    double x = Stand.X + (ux * t + wx * a) * unit, y = Stand.Y + (uy * t + wy * a) * unit;
+                    x0 = Math.Min(x0, x);
+                    y0 = Math.Min(y0, y);
+                    x1 = Math.Max(x1, x);
+                    y1 = Math.Max(y1, y);
+                }
+            }
+        }
+
         /// <summary>The way it faces as a quarter turn: 0 east, 1 north, 2 west, 3 south.</summary>
         public int Quarter => (((int)Math.Round(Facing / (Math.PI / 2))) % 4 + 4) % 4;
 
@@ -505,6 +538,8 @@ namespace Traffic.Sim
                 lot.Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2);
                 lot.Seed = Mix(lot.I, lot.J, lot.Size + 7);
                 lot.Middle = new Vec((lot.I + (lot.Size - 1) / 2.0) * ZoneSquare, (lot.J + (lot.Size - 1) / 2.0) * ZoneSquare);
+                lot.Stand = lot.Middle;
+                lot.Scale = 1;
                 lot.Fronts = false;
                 foreach (long k in Row(lot, -1)) if (!owner.ContainsKey(k)) lot.Fronts = true;
                 Built.Add(lot);

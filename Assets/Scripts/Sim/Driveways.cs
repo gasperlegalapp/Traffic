@@ -12,29 +12,43 @@ namespace Traffic.Sim
     }
 
     /// <summary>
-    /// Where each lot meets the road, and the driveway from there on to the lot. The player asked
-    /// for "driveways, and parked cars at the lots", and then to "add back alleys for the deep lots".
-    /// A driveway runs along one side of the lot's building, in the yard the building leaves,
-    /// straight out toward the road the lot faces: a car turns off the road into it, parks nose
-    /// in, and backs out the way it came. A lot behind another reaches the road past the side of
-    /// the one in front, as a flag lot does. A lot with no such way (one in the middle of a deep
-    /// block, or behind two rows of shops) is reached by an alley: a lane along the lines between
-    /// lots, from a road to a corner of the lot, which the lots along it share. A car comes in
-    /// along the alley, turns on to its lot and parks beside the building; to leave it backs out
-    /// into the alley facing the way it came and drives out forwards.
+    /// Where each lot meets the road, where its building stands, and where its cars park.
+    /// The player asked for "driveways, and parked cars at the lots", and then, looking at them
+    /// from close in, for these rules. A driveway is straight: a short strip of pavement square off
+    /// the road, with no curve where it meets it ("cars will slow down and make a slow turn into
+    /// the driveways"). Cars park in the very front of the building, nose in, side by side: "they
+    /// don't have to have a long driveway... going back into the zone". And no car stands inside a
+    /// building, which they did where a building was wider than the square the driveway was laid
+    /// beside ("the driveway is half into the house"): the ground each building covers is known
+    /// here (Footprints), and a building is moved back from the road, or made a little smaller,
+    /// where that is what it takes to leave room for a car in front of it or to keep it off a
+    /// road's pavement.
+    /// A shop with a yard behind it has a car park there (Yards) and a way round to it down one
+    /// side of the building: visitors drive in, turn into a bay, and to leave back out into the
+    /// aisle and drive out forwards. A lot with another lot across its whole front (homes zoned
+    /// behind shops) is reached by an alley: a lane along the lines between lots, which the lots
+    /// along it share.
     /// Nothing here is drawn or driven: it is only the lines. Simulation.Settle puts cars on
     /// them, and the lab's ZoneView paves them.
     /// </summary>
     public static class Driveways
     {
-        /// <summary>How far to the side of its lane's middle a car is as it leaves the road or comes on to it.</summary>
-        public const double Aside = 2.4;
-        /// <summary>The radius a car turns on between the road and the driveway, the room one parked car takes along it, and half a car's length.</summary>
-        private const double Turn = 5, Pitch = 5.2, HalfCar = 2.25;
+        /// <summary>How far to the side of its lane's middle a car is as it turns off the road or comes on to it: it turns from the lane, not from the verge.</summary>
+        public const double Aside = 0.5;
+        /// <summary>The radius a car turns on between the road and a driveway, the room one parked car takes along a line, and half a car's length.</summary>
+        private const double Turn = 4.5, Pitch = 5.2, HalfCar = 2.25;
+        /// <summary>The width of one place across the front of a lot, and of the way round to a car park.</summary>
+        public const double PlaceWide = 2.7, Passage = 3.2;
         /// <summary>A driveway keeps this far from each end of its lane, and a door with no driveway this far.</summary>
         private const double Clear = 6, ClearPlain = 12;
         /// <summary>Two cars' middles this close are in each other's way: a car's width, and a little.</summary>
         private const double Width = 1.95;
+        /// <summary>From the middle of a lane to the edge of the road beside it.</summary>
+        private const double ToEdge = NetworkBuilder.LaneW / 2;
+        /// <summary>A building is made no smaller than this, of what it would be, to make room for parking: sooner than that the lot has none in sight.</summary>
+        private const double Smallest = 0.8;
+        /// <summary>The places across its front that a lot of each zone wants, by the squares it is across: a home's are its own cars (Simulation keeps as many).</summary>
+        public static readonly int[][] Wanted = { new int[4], new[] { 0, 1, 3, 8 }, new[] { 0, 2, 4, 6 }, new[] { 0, 2, 4, 6 } };
         private const double Sq = EditableMap.ZoneSquare;
         /// <summary>An alley is at most this many squares long, from its lot to where it runs out to the road.</summary>
         private const int Longest = 10;
@@ -65,6 +79,21 @@ namespace Traffic.Sim
                 Count++;
             }
 
+            /// <summary>Every place in a box, and perhaps a few just outside it.</summary>
+            public void Each(double x0, double y0, double x1, double y1, Action<Vec> seen)
+            {
+                if (Count == 0) return;
+                for (int x = (int)Math.Floor(x0 / 6); x <= (int)Math.Floor(x1 / 6); x++)
+                {
+                    for (int y = (int)Math.Floor(y0 / 6); y <= (int)Math.Floor(y1 / 6); y++)
+                    {
+                        List<Vec> list;
+                        if (!cells.TryGetValue(Key(x, y), out list)) continue;
+                        foreach (Vec p in list) seen(p);
+                    }
+                }
+            }
+
             public bool Near(Vec q, double within)
             {
                 if (Count == 0) return false;
@@ -82,7 +111,31 @@ namespace Traffic.Sim
             }
         }
 
-        /// <summary>What does not change while driveways are being laid: the lanes near each place, where the buildings stand, which lot each square is part of and which squares a road lies on.</summary>
+        /// <summary>One place across the front of a lot: how far across it is from the lot's middle, where its line meets the lane, and how far the lane's middle is from the lot's front edge there.</summary>
+        private struct Slot
+        {
+            public double Across, S, Out;
+        }
+
+        /// <summary>How a lot is laid out: where its building stands, and how its cars reach it.</summary>
+        private sealed class Site
+        {
+            /// <summary>The lane the lot opens on to, and the place along it nearest the middle of the lot's front. -1 if no lane serves it.</summary>
+            public int Lane = -1;
+            public double S, Far;
+            /// <summary>None in sight; places across the front; a car park behind, reached down one side; or an alley, for a lot behind another.</summary>
+            public int Mode;
+            public List<Slot> Slots = new List<Slot>();
+            /// <summary>For a car park: the side of the lot the way round to it is on (1 or -1, across), and where that way meets the lane.</summary>
+            public int PassageSide;
+            public Slot Way;
+            /// <summary>The ground the building covers.</summary>
+            public double X0, Y0, X1, Y1;
+        }
+
+        private const int NoPlaces = 0, AtTheFront = 1, CarPark = 2, Behind = 3;
+
+        /// <summary>What does not change while driveways are being laid: the lanes near each place, where the roads' pavement is, where the buildings stand, which lot each square is part of and which squares a road lies on.</summary>
         private sealed class Ground
         {
             public World World;
@@ -92,6 +145,9 @@ namespace Traffic.Sim
             public readonly Dictionary<long, List<int>> Buildings = new Dictionary<long, List<int>>();
             public readonly Dictionary<long, int> LotOf = new Dictionary<long, int>();
             public readonly HashSet<long> Paved = new HashSet<long>();
+            /// <summary>The middle of every lane on the ground, every meter and a half.</summary>
+            public readonly Points Road = new Points();
+            public readonly Site[] Sites;
             public readonly double Block = 3 * Sq;
 
             public Ground(World world)
@@ -102,10 +158,12 @@ namespace Traffic.Sim
                 // only looks at the road near it. And the squares of the grid any lane at all lies on.
                 foreach (Lane lane in lanes)
                 {
-                    for (double s = 0; s <= lane.Length; s += 3)
+                    for (double s = 0; s <= lane.Length; s += 1.5)
                     {
                         PathPose p = lane.Path.At(s);
                         Paved.Add(Key((int)Math.Round(p.X / Sq), (int)Math.Round(p.Y / Sq)));
+                        // A tunnel's pavement is not in anybody's way.
+                        if (lane.Peak >= 0) Road.Add(new Vec(p.X, p.Y));
                     }
                     if (lane.Kind != LaneKind.Road || lane.Peak != 0 || lane.Length < 30 || lane.SpeedLimit > 22) continue;
                     if (lane.Connectors == null && !lane.IsExit) continue;
@@ -118,6 +176,7 @@ namespace Traffic.Sim
                         list.Add(new KeyValuePair<int, double>(lane.Id, s));
                     }
                 }
+                Sites = new Site[world.Lots.Count];
                 for (int i = 0; i < world.Lots.Count; i++)
                 {
                     Lot lot = world.Lots[i];
@@ -128,17 +187,13 @@ namespace Traffic.Sim
                     // From the middle of its front, the side that faces its road.
                     double half = lot.Size * Sq / 2;
                     var front = new Vec(lot.Middle.X + Math.Cos(lot.Facing) * half, lot.Middle.Y + Math.Sin(lot.Facing) * half);
-                    var pick = new Candidate { Lot = i, Lane = -1 };
-                    double far;
-                    if (Nearest(front, (EditableMap.ZoneReach + 1) * Sq, out pick.Lane, out pick.S, out far))
+                    var site = new Site();
+                    Sites[i] = site;
+                    if (Nearest(front, (EditableMap.ZoneReach + 1) * Sq, out site.Lane, out site.S, out site.Far)) Found.Add(new Candidate { Lot = i, Lane = site.Lane, S = site.S, Far = site.Far * site.Far });
+                    Settle(lot, site);
+                    for (int x = (int)Math.Floor((site.X0 - 1.2) / Block); x <= (int)Math.Floor((site.X1 + 1.2) / Block); x++)
                     {
-                        pick.Far = far * far;
-                        Found.Add(pick);
-                    }
-                    double reach = BuildingHalf(lot) + 1.2;
-                    for (int x = (int)Math.Floor((lot.Middle.X - reach) / Block); x <= (int)Math.Floor((lot.Middle.X + reach) / Block); x++)
-                    {
-                        for (int y = (int)Math.Floor((lot.Middle.Y - reach) / Block); y <= (int)Math.Floor((lot.Middle.Y + reach) / Block); y++)
+                        for (int y = (int)Math.Floor((site.Y0 - 1.2) / Block); y <= (int)Math.Floor((site.Y1 + 1.2) / Block); y++)
                         {
                             List<int> list;
                             if (!Buildings.TryGetValue(Key(x, y), out list)) Buildings[Key(x, y)] = list = new List<int>();
@@ -146,8 +201,131 @@ namespace Traffic.Sim
                         }
                     }
                 }
-                // Nearest the road first: a lot at the front has its driveway before the lot behind it looks for a way past.
+                // Nearest the road first.
                 Found.Sort((a, b) => a.Far != b.Far ? a.Far.CompareTo(b.Far) : a.Lot.CompareTo(b.Lot));
+            }
+
+            /// <summary>
+            /// Decide how a lot's cars reach it, and stand its building where that leaves room:
+            /// a car park behind a shop that has the yard for one, else places across the front,
+            /// else nothing in sight. The building is kept off any road's pavement that reaches
+            /// over the edge of its square, whatever else.
+            /// </summary>
+            private void Settle(Lot lot, Site site)
+            {
+                double half = lot.Size * Sq / 2;
+                double ux, uy, wx, wy;
+                Frame(lot, out ux, out uy, out wx, out wy);
+                // How far a road's pavement reaches in over each edge of the building's square: the front, the back, and the
+                // two sides (across, toward -1 and toward +1). Each bit of pavement is kept off by drawing in whichever edge
+                // has least to give up.
+                var inset = new double[4];
+                const double reach = ToEdge + 0.45;
+                Road.Each(lot.Middle.X - half - reach, lot.Middle.Y - half - reach, lot.Middle.X + half + reach, lot.Middle.Y + half + reach, p =>
+                {
+                    double t = (p.X - lot.Middle.X) * ux + (p.Y - lot.Middle.Y) * uy, a = (p.X - lot.Middle.X) * wx + (p.Y - lot.Middle.Y) * wy;
+                    if (Math.Abs(t) >= half + reach || Math.Abs(a) >= half + reach) return;
+                    double[] cuts = { half - (t - reach), (t + reach) + half, (a + reach) + half, half - (a - reach) };
+                    int least = 0;
+                    for (int k = 1; k < 4; k++) if (cuts[k] < cuts[least]) least = k;
+                    inset[least] = Math.Max(inset[least], cuts[least]);
+                });
+
+                bool placed = false;
+                if (site.Lane >= 0 && lot.Fronts)
+                {
+                    Lane lane = World.Lanes[site.Lane];
+                    // A shop with a yard: the way round to it down one side, whichever side there is a way for.
+                    if (lot.Kind == ZoneKind.Commercial && lot.Deep >= 1)
+                    {
+                        int first = (lot.Seed & 1) == 0 ? 1 : -1;
+                        foreach (int side in new[] { first, -first })
+                        {
+                            if (placed) break;
+                            double across = side * (half - inset[side > 0 ? 3 : 2] - Passage / 2);
+                            Slot way;
+                            // In from the road, and out again a turn's length further on.
+                            if (!SlotAt(lot, lane, site.S, across, ux, uy, wx, wy, out way) || way.S + Turn > lane.Length - Clear) continue;
+                            if (!Stand(lot, site, inset, side, 0)) continue;
+                            site.Mode = CarPark;
+                            site.PassageSide = side;
+                            site.Way = way;
+                            placed = true;
+                        }
+                    }
+                    if (!placed)
+                    {
+                        // Places across the front, from one side of the lot: as many as it wants, where each has a way off the road.
+                        int want = Wanted[(int)lot.Kind][Math.Max(1, Math.Min(lot.Size, 3))], from = (lot.Seed & 1) == 0 ? 1 : -1;
+                        double lo = -half + inset[2] + PlaceWide / 2 + 0.4, hi = half - inset[3] - PlaceWide / 2 - 0.4, need = 0;
+                        for (int n = 0; site.Slots.Count < want; n++)
+                        {
+                            double across = from * (half - PlaceWide / 2 - 0.4 - n * PlaceWide);
+                            if (across * from < -half) break;
+                            if (across < lo || across > hi) continue;
+                            Slot slot;
+                            if (!SlotAt(lot, lane, site.S, across, ux, uy, wx, wy, out slot)) continue;
+                            site.Slots.Add(slot);
+                            need = Math.Max(need, Parked(slot.Out) + HalfCar + 0.4 - slot.Out);
+                        }
+                        if (site.Slots.Count > 0 && Stand(lot, site, inset, 0, need))
+                        {
+                            site.Mode = AtTheFront;
+                            placed = true;
+                        }
+                        else site.Slots.Clear();
+                    }
+                }
+                if (!placed)
+                {
+                    site.Mode = lot.Fronts ? NoPlaces : Behind;
+                    Stand(lot, site, inset, 0, 0);
+                }
+            }
+
+            /// <summary>How far from the middle of its lane a car parked at the front of a lot stands, given how far the lane is from the lot's front edge: its tail just clear of the road, and its nose a little way on to the lot.</summary>
+            public static double Parked(double laneToLot)
+            {
+                return Math.Max(Math.Max(Aside + Turn + 0.2, ToEdge + 0.8 + HalfCar), laneToLot - 0.6);
+            }
+
+            /// <summary>Where a line square off the front of a lot, so far across it, meets the lane: false if it does not meet it squarely, too far off, or too near either end for a car to turn off into it.</summary>
+            private static bool SlotAt(Lot lot, Lane lane, double near, double across, double ux, double uy, double wx, double wy, out Slot slot)
+            {
+                double half = lot.Size * Sq / 2;
+                slot = new Slot { Across = across };
+                double ax = lot.Middle.X + ux * half + wx * across, ay = lot.Middle.Y + uy * half + wy * across;
+                if (!Meet(lane, near, ax, ay, ux, uy, out slot.S, out slot.Out)) return false;
+                if (slot.Out < ToEdge - NetworkBuilder.LaneW / 2 + 0.3 || slot.Out > (EditableMap.ZoneReach + 1) * Sq) return false;
+                return slot.S - Turn >= Clear && slot.S <= lane.Length - Clear;
+            }
+
+            /// <summary>
+            /// Stand the lot's building: as near where it would be as leaves it clear of the
+            /// pavement at its edges, of the way round to a car park (passage: the side that is
+            /// on, or 0), and of the cars at its front (front: how deep from the lot's front edge
+            /// they need). It is made smaller if it has to be; false, and nothing changed, if
+            /// that would be smaller than is allowed for the sake of parking.
+            /// </summary>
+            private bool Stand(Lot lot, Site site, double[] inset, int passage, double front)
+            {
+                double half = lot.Size * Sq / 2;
+                double ux, uy, wx, wy;
+                Frame(lot, out ux, out uy, out wx, out wy);
+                double[] fp = Footprints.Of(lot.Kind, lot.Size, lot.Seed);
+                double unit = lot.Size * Sq * EditableMap.LotFill[(int)lot.Kind, Math.Max(1, Math.Min(lot.Size, 3))];
+                double tLo = -half + Math.Max(inset[1], 0.3), tHi = half - Math.Max(Math.Max(inset[0], 0.3), front);
+                double aLo = -half + Math.Max(inset[2], 0.3) + (passage < 0 ? Passage : 0), aHi = half - Math.Max(inset[3], 0.3) - (passage > 0 ? Passage : 0);
+                double k = Math.Min(1, Math.Min((tHi - tLo) / ((fp[1] - fp[0]) * unit), (aHi - aLo) / ((fp[3] - fp[2]) * unit)));
+                if ((passage != 0 || front > 0) && k < Smallest) return false;
+                k = Math.Max(k, 0.3);
+                unit *= k;
+                // As little moved as will do.
+                double t = Math.Max(tLo - fp[0] * unit, Math.Min(0, tHi - fp[1] * unit)), a = Math.Max(aLo - fp[2] * unit, Math.Min(0, aHi - fp[3] * unit));
+                lot.Stand = new Vec(lot.Middle.X + ux * t + wx * a, lot.Middle.Y + uy * t + wy * a);
+                lot.Scale = k;
+                lot.Building(out site.X0, out site.Y0, out site.X1, out site.Y1);
+                return true;
             }
 
             /// <summary>The place on a lane a lot could open on to that is nearest a point, within reach.</summary>
@@ -205,7 +383,7 @@ namespace Traffic.Sim
                 return found;
             }
 
-            /// <summary>Whether a car at a point would be in a building: any but the one on a given lot.</summary>
+            /// <summary>Whether a car at a point would be in a building: any but the one on a given lot (-1 for any at all).</summary>
             public bool InBuilding(Vec q, int but, double clear = 1.1)
             {
                 List<int> list;
@@ -213,12 +391,21 @@ namespace Traffic.Sim
                 foreach (int other in list)
                 {
                     if (other == but) continue;
-                    Lot o = World.Lots[other];
-                    double room = BuildingHalf(o) + clear;
-                    if (Math.Abs(q.X - o.Middle.X) < room && Math.Abs(q.Y - o.Middle.Y) < room) return true;
+                    Site o = Sites[other];
+                    if (q.X > o.X0 - clear && q.X < o.X1 + clear && q.Y > o.Y0 - clear && q.Y < o.Y1 + clear) return true;
                 }
                 return false;
             }
+        }
+
+        /// <summary>A lot's own directions: toward its road, and across.</summary>
+        private static void Frame(Lot lot, out double ux, out double uy, out double wx, out double wy)
+        {
+            int q = lot.Quarter;
+            ux = q == 0 ? 1 : q == 2 ? -1 : 0;
+            uy = q == 1 ? 1 : q == 3 ? -1 : 0;
+            wx = -uy;
+            wy = ux;
         }
 
         /// <summary>Where an alley runs out to a road: the lane, where a car leaves it to come in and joins it going out, and the curves between.</summary>
@@ -262,6 +449,25 @@ namespace Traffic.Sim
         private static double BuildingHalf(Lot lot)
         {
             return lot.Size * Sq / 2 * EditableMap.LotFill[(int)lot.Kind, Math.Max(1, Math.Min(lot.Size, 3))];
+        }
+
+        /// <summary>Where a straight line from a point meets a lane, starting the search near a place along it: how far along the lane, and how far along the line. False if it does not meet it squarely, or not at all.</summary>
+        private static bool Meet(Lane lane, double near, double ax, double ay, double ux, double uy, out double s, out double meets)
+        {
+            s = near;
+            meets = 0;
+            for (int turn = 0; turn < 5; turn++)
+            {
+                PathPose p = lane.Path.At(s);
+                double dx = Math.Cos(p.H), dy = Math.Sin(p.H), cross = ux * dy - uy * dx;
+                if (Math.Abs(cross) < 0.5) return false;
+                meets = -((ax - p.X) * dy - (ay - p.Y) * dx) / cross;
+                double along = (ax + ux * meets - p.X) * dx + (ay + uy * meets - p.Y) * dy;
+                s += along;
+                if (s < 0 || s > lane.Length) return false;
+                if (Math.Abs(along) < 0.05) return true;
+            }
+            return false;
         }
 
         /// <summary>Which side of a lane a point lies on, as the lane's traffic sees it: 1 on the right, -1 on the left.</summary>
@@ -338,110 +544,199 @@ namespace Traffic.Sim
                 {
                     Lot lot = world.Lots[c.Lot];
                     Lane lane = world.Lanes[c.Lane];
+                    Site site = ground.Sites[c.Lot];
                     PathPose p = lane.Path.At(c.S);
                     var door = new Door { Lot = c.Lot, Kind = lot.Kind, Lane = c.Lane, S = c.S, OutS = c.S, At = new Vec(p.X, p.Y), Side = SideOf(p, lot.Middle) };
-                    // One side of the building or the other: which is tried first is the lot's own choice, so a street is not all alike.
-                    int first = (lot.Seed & 1) == 0 ? 1 : -1;
-                    // Beside its own building, on one side or the other. A lot with two rows of lots between it and the road finds
-                    // both taken by them, and is reached by an alley instead. (It used to be given a driveway down the line
-                    // between two lots, where its cars then stood in the way of any alley to the lots behind it.)
-                    bool laid = Lay(door, lot, lane, first, false) || Lay(door, lot, lane, -first, false);
-                    // Only a lot with another across its front looks for an alley. One at the road that has no room for a
-                    // driveway (a corner lot, whose driveway would come out too near the intersection) keeps a plain door at
-                    // the curb: now that a lot runs back from the road as one piece, an alley to it would cut through the
-                    // yards of the whole block.
-                    if (!laid && !lot.Fronts) without.Add(Doors.Count);
+                    if (site.Mode == CarPark) LayCarPark(door, lot, lane, site);
+                    else if (site.Mode == AtTheFront) LayFront(door, lot, lane, site);
+                    // A lot with another across its front looks for an alley. (One at the road that has no room for places
+                    // keeps a plain door at the curb: an alley to it would cut through the yards of the whole block.)
+                    else if (site.Mode == Behind) without.Add(Doors.Count);
                     Doors.Add(door);
                 }
             }
 
-            /// <summary>
-            /// Lay a driveway for a lot along one side of its building (edge: 1 or -1), and move the
-            /// door to where a car turns off for it. False, with the door as it was, if there is no
-            /// room: the line does not meet the lane squarely enough or clear of its ends, there is
-            /// nowhere on the lot to park, or the way is through another building or someone's parked cars.
-            /// </summary>
-            private bool Lay(Door door, Lot lot, Lane lane, int edge, bool onTheLine)
+            /// <summary>A place beside the middle of a lane, on the side a lot is on: where a car is as it turns off or comes on.</summary>
+            private static Vec Beside(Lane lane, double s, int side)
             {
-                double half = lot.Size * Sq / 2, yard = half - BuildingHalf(lot);
-                // Close beside the building, which leaves the line between the lots clear; where the yard is too narrow for that,
-                // as near the edge of the lot as a car can go. Or on the line itself.
-                double inset = onTheLine ? 0 : Math.Max(1.0, Math.Min(2.0, yard - 1.05));
-                double ux = Math.Cos(lot.Facing), uy = Math.Sin(lot.Facing), wx = -uy, wy = ux;
-                double ax = lot.Middle.X + wx * edge * (half - inset), ay = lot.Middle.Y + wy * edge * (half - inset);
-                // Where that line, carried on toward the road, meets the lane.
-                double s, meets;
-                if (!Meet(lane, door.S, ax, ay, ux, uy, out s, out meets)) return false;
-                if (meets < half || meets > half + (EditableMap.ZoneReach + 1) * Sq) return false;
-                // A car leaves the lane a turn's length before the driveway, and comes back on to it there.
-                double leaves = s - Turn;
-                if (leaves < Clear || leaves > lane.Length - Clear) return false;
-                PathPose from = lane.Path.At(leaves);
-                int side = SideOf(lane.Path.At(s), lot.Middle);
-                var curb = new Vec(from.X + Math.Sin(from.H) * side * Aside, from.Y - Math.Cos(from.H) * side * Aside);
-                // The turn ends on the driveway's line, heading in. Cars park from there back, nose in, as far as the lot goes.
-                double turned = meets - (Aside + Turn);
-                double nearest = Math.Min(half, turned) - HalfCar - 0.4, deepest = -half + HalfCar + 0.4;
-                // Not across a line kept for an alley: a driveway that runs in to one stops short of it.
-                if (lines != null)
+                PathPose p = lane.Path.At(s);
+                return new Vec(p.X + Math.Sin(p.H) * side * Aside, p.Y - Math.Cos(p.H) * side * Aside);
+            }
+
+            /// <summary>Whether a car standing at a place, heading a given way, is clear of buildings, of the lines kept for alleys and of other cars' places.</summary>
+            private bool Free(Vec at, double hx, double hy)
+            {
+                for (double d = -HalfCar; d <= HalfCar + 0.01; d += 1.125)
                 {
-                    // (Looked for a meter at a time, and then to the quarter meter.)
-                    for (double t = Math.Min(turned, half); t >= -half; t -= 1)
-                    {
-                        if (!lines.Near(new Vec(ax + ux * t, ay + uy * t), Width)) continue;
-                        while (t < Math.Min(turned, half) && lines.Near(new Vec(ax + ux * (t + 0.25), ay + uy * (t + 0.25)), Width)) t += 0.25;
-                        deepest = Math.Max(deepest, t + 0.9 + HalfCar);
-                        break;
-                    }
+                    var q = new Vec(at.X + hx * d, at.Y + hy * d);
+                    if (ground.InBuilding(q, -1, 0.3) || parked.Near(q, Width) || parkedDeep.Near(q, Width) || (lines != null && lines.Near(q, Width))) return false;
                 }
-                if (nearest < deepest) return false;
-                int places = (int)Math.Floor((nearest - deepest) / Pitch) + 1;
-                double last = nearest - (places - 1) * Pitch;
-
-                var end = new Vec(ax + ux * turned, ay + uy * turned);
-                List<Vec> line = Curve(curb, Math.Cos(from.H), Math.Sin(from.H), end, -ux, -uy);
-                int curved = line.Count - 1;
-                // Straight in from there.
-                double stop = last - HalfCar - 0.4;
-                Straight(line, new Vec(ax + ux * stop, ay + uy * stop));
-
-                // Not through anybody else's building, nor through cars parked on a driveway already made. (It may cross the
-                // mouth of an alley beside it: nobody stands there. Only where cars park is kept off an alley's line, above.)
-                foreach (Vec q in line)
-                {
-                    if (ground.InBuilding(q, door.Lot) || parked.Near(q, Width)) return false;
-                }
-
-                door.S = door.OutS = leaves;
-                door.At = new Vec(from.X, from.Y);
-                door.Side = side;
-                door.Drive = line.ToArray();
-                door.DriveAt = Measure(line);
-                double turning = door.DriveAt[curved];
-                door.Spots = new double[places];
-                // The first to come takes the place furthest in.
-                for (int k = 0; k < places; k++) door.Spots[k] = turning + (turned - (last + k * Pitch));
-                for (double t = nearest + HalfCar; t >= last - HalfCar; t -= 1.5) parked.Add(new Vec(ax + ux * t, ay + uy * t));
                 return true;
             }
 
-            /// <summary>Where a straight line from a point meets a lane, starting the search near a place along it: how far along the lane, and how far along the line. False if it does not meet it squarely, or not at all.</summary>
-            private static bool Meet(Lane lane, double near, double ax, double ay, double ux, double uy, out double s, out double meets)
+            private void Park(Vec at, double hx, double hy)
             {
-                s = near;
-                meets = 0;
-                for (int turn = 0; turn < 5; turn++)
+                for (double d = -HalfCar; d <= HalfCar + 0.01; d += 1.125) parked.Add(new Vec(at.X + hx * d, at.Y + hy * d));
+            }
+
+            /// <summary>
+            /// Places across the front of a lot. Each is a short straight driveway square off the
+            /// road: a car turns off its lane into it and stands nose in, in front of the building,
+            /// and backs out the way it came. The door is where the first of them turns off; a car
+            /// for one further along keeps to the edge of the lane until it reaches its own.
+            /// </summary>
+            private void LayFront(Door door, Lot lot, Lane lane, Site site)
+            {
+                double ux, uy, wx, wy;
+                Frame(lot, out ux, out uy, out wx, out wy);
+                double half = lot.Size * Sq / 2;
+                var slots = new List<Slot>(site.Slots);
+                slots.Sort((x, y) => x.S.CompareTo(y.S));
+                var berths = new List<Berth>();
+                double first = 0;
+                int side = door.Side;
+                foreach (Slot slot in slots)
                 {
-                    PathPose p = lane.Path.At(s);
-                    double dx = Math.Cos(p.H), dy = Math.Sin(p.H), cross = ux * dy - uy * dx;
-                    if (Math.Abs(cross) < 0.5) return false;
-                    meets = -((ax - p.X) * dy - (ay - p.Y) * dx) / cross;
-                    double along = (ax + ux * meets - p.X) * dx + (ay + uy * meets - p.Y) * dy;
-                    s += along;
-                    if (s < 0 || s > lane.Length) return false;
-                    if (Math.Abs(along) < 0.05) return true;
+                    // Along the line from the lane: the lot's front edge is slot.Out from the lane's middle.
+                    double stands = Ground.Parked(slot.Out);
+                    Func<double, Vec> on = d => new Vec(lot.Middle.X + ux * (half + slot.Out - d) + wx * slot.Across, lot.Middle.Y + uy * (half + slot.Out - d) + wy * slot.Across);
+                    Vec place = on(stands);
+                    if (!Free(place, -ux, -uy)) continue;
+                    // A long driveway, to a lot that stands back from its road, must not cross anybody else's ground.
+                    bool clear = true;
+                    for (double d = Aside + Turn; d < stands - HalfCar && clear; d += 1.5) if (ground.InBuilding(on(d), -1, 0.6) || parked.Near(on(d), Width)) clear = false;
+                    if (!clear) continue;
+                    double off = slot.S - Turn;
+                    if (berths.Count == 0)
+                    {
+                        first = off;
+                        side = SideOf(lane.Path.At(slot.S), lot.Middle);
+                    }
+                    // Beside the lane from the door to its own driveway, round into it, and straight in.
+                    var line = new List<Vec>();
+                    for (double s = first; s < off - 0.05; s += Math.Min(1.0, off - s)) line.Add(Beside(lane, s, side));
+                    PathPose from = lane.Path.At(off);
+                    Vec turnsOff = Beside(lane, off, side);
+                    line.Add(turnsOff);
+                    int lead = line.Count - 1;
+                    List<Vec> round = Curve(turnsOff, Math.Cos(from.H), Math.Sin(from.H), on(Aside + Turn), -ux, -uy, 8);
+                    for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    int turned = line.Count - 1;
+                    Straight(line, place);
+                    var berth = new Berth { In = line.ToArray() };
+                    berth.InAt = Measure(line);
+                    berth.Stop = berth.InAt[berth.InAt.Length - 1];
+                    berth.BackTo = berth.InAt[lead];
+                    berth.Hold = berth.InAt[turned];
+                    berth.OutS = off;
+                    berths.Add(berth);
+                    Park(place, -ux, -uy);
+                    door.Strips.Add(new Paving { Line = new[] { on(ToEdge), on(stands + HalfCar + 0.3) }, Half = PlaceWide / 2, Lane = lane.Id });
                 }
-                return false;
+                if (berths.Count == 0) return;
+                PathPose at = lane.Path.At(first);
+                door.S = door.OutS = first;
+                door.At = new Vec(at.X, at.Y);
+                door.Side = side;
+                // The first to come takes the place nearest the door.
+                door.Berths = berths.ToArray();
+            }
+
+            /// <summary>
+            /// A car park behind a shop (Yards.Bays): in off the road down one side of the building,
+            /// across behind it to the aisle, and into a bay. To leave, a car backs out into the
+            /// aisle, which leaves it facing the way out, and drives out forwards by the way it came.
+            /// </summary>
+            private void LayCarPark(Door door, Lot lot, Lane lane, Site site)
+            {
+                double ux, uy, wx, wy;
+                Frame(lot, out ux, out uy, out wx, out wy);
+                double half = lot.Size * Sq / 2, pass = site.Way.Across, toLane = site.Way.Out;
+                List<Yards.Bay> bays = Yards.Bays(lot);
+                if (bays.Count == 0) return;
+                // A place on the lot: so far toward the road from the middle of the building's square, and so far across.
+                Func<double, double, Vec> at = (t, a) => new Vec(lot.Middle.X + ux * t + wx * a, lot.Middle.Y + uy * t + wy * a);
+                int side = SideOf(lane.Path.At(site.Way.S), lot.Middle);
+                double off = site.Way.S - Turn, onAgain = site.Way.S + Turn;
+                PathPose from = lane.Path.At(off), to = lane.Path.At(onAgain);
+                // Where the turn off the road ends, on the way round; the corners behind the building turn on r.
+                const double r = 2.2;
+                double tTurned = half + toLane - (Aside + Turn), cross = -half - Yards.CrossAisle / 2, far = -half - Yards.AisleEnd(lot);
+                // The way round must be clear: of buildings, of lines kept for alleys and of other cars' places.
+                for (double t = tTurned; t >= cross; t -= 1.5)
+                {
+                    Vec q = at(t, pass);
+                    if (ground.InBuilding(q, -1, 0.9) || parked.Near(q, Width) || (lines != null && lines.Near(q, Width))) return;
+                }
+                var berths = new List<Berth>();
+                // Its own bays stand nose to nose and side by side, closer than strangers' cars may: they are counted as parked only once all are laid.
+                var taken = new List<Yards.Bay>();
+                for (int c = 0; c < lot.Size; c++)
+                {
+                    double aisle = -half + (c + 0.5) * Sq;
+                    int dir = aisle > pass ? 1 : -1;
+                    // In: off the road, down the side, across behind the building, and along the aisle to its end.
+                    var line = new List<Vec> { Beside(lane, off, side) };
+                    List<Vec> round = Curve(line[0], Math.Cos(from.H), Math.Sin(from.H), at(tTurned, pass), -ux, -uy, 8);
+                    for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    Straight(line, at(cross + r, pass));
+                    round = Curve(at(cross + r, pass), -ux, -uy, at(cross, pass + dir * r), wx * dir, wy * dir, 6);
+                    for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    Straight(line, at(cross, aisle - dir * r));
+                    round = Curve(at(cross, aisle - dir * r), wx * dir, wy * dir, at(cross - r, aisle), -ux, -uy, 6);
+                    for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    int onAisle = line.Count - 1;
+                    Straight(line, at(far, aisle));
+                    Vec[] trunk = line.ToArray();
+                    double[] trunkAt = Measure(line);
+
+                    // Out: back along the aisle, across, up the side, and round on to the road a turn's length past the way in.
+                    var leave = new List<Vec> { at(far, aisle) };
+                    Straight(leave, at(cross - r, aisle));
+                    round = Curve(at(cross - r, aisle), ux, uy, at(cross, aisle - dir * r), -wx * dir, -wy * dir, 6);
+                    for (int i = 1; i < round.Count; i++) leave.Add(round[i]);
+                    Straight(leave, at(cross, pass + dir * r));
+                    round = Curve(at(cross, pass + dir * r), -wx * dir, -wy * dir, at(cross + r, pass), ux, uy, 6);
+                    for (int i = 1; i < round.Count; i++) leave.Add(round[i]);
+                    Straight(leave, at(tTurned, pass));
+                    int short_ = leave.Count - 1;
+                    round = Curve(at(tTurned, pass), ux, uy, Beside(lane, onAgain, side), Math.Cos(to.H), Math.Sin(to.H), 8);
+                    for (int i = 1; i < round.Count; i++) leave.Add(round[i]);
+                    Vec[] way = leave.ToArray();
+                    double[] wayAt = Measure(leave);
+
+                    foreach (Yards.Bay bay in bays)
+                    {
+                        if (bay.Column != c) continue;
+                        if (!Free(bay.At, bay.Hx, bay.Hy)) continue;
+                        // It leaves the aisle a little before the bay and turns in; and backs out to a little beyond it.
+                        double tBay = -half - bay.Back, leaves = Math.Min(tBay + r, cross - r), backs = Math.Max(tBay - r, far);
+                        var tail = Curve(at(leaves, aisle), -ux, -uy, bay.At, bay.Hx, bay.Hy, 6);
+                        var back = Curve(at(backs, aisle), ux, uy, bay.At, bay.Hx, bay.Hy, 6);
+                        var berth = new Berth { In = trunk, InAt = trunkAt, Tail = tail.ToArray(), Back = back.ToArray(), Leave = way, LeaveAt = wayAt };
+                        berth.Off = trunkAt[onAisle] + ((cross - r) - leaves);
+                        berth.TailAt = Measure(tail);
+                        berth.Stop = berth.Off + berth.TailAt[berth.TailAt.Length - 1];
+                        berth.BackAt = Measure(back);
+                        berth.BackFrom = berth.BackAt[berth.BackAt.Length - 1];
+                        berth.LeaveFrom = backs - far;
+                        berth.LeaveHold = wayAt[short_];
+                        berth.OutS = onAgain;
+                        berths.Add(berth);
+                        taken.Add(bay);
+                    }
+                }
+                foreach (Yards.Bay bay in taken) Park(bay.At, bay.Hx, bay.Hy);
+                if (berths.Count == 0) return;
+                // Those nearest the way in are taken first.
+                berths.Sort((x, y) => x.Stop.CompareTo(y.Stop));
+                door.S = off;
+                door.OutS = onAgain;
+                door.At = new Vec(from.X, from.Y);
+                door.Side = side;
+                door.Bays = true;
+                door.Berths = berths.ToArray();
+                door.Strips.Add(new Paving { Line = new[] { at(half + toLane - ToEdge, pass), at(-half - 0.2, pass) }, Half = Passage / 2 - 0.1, Lane = lane.Id });
             }
 
             // ------------------------------------------------------------ alleys
@@ -800,7 +1095,7 @@ namespace Traffic.Sim
                     for (double d = -HalfCar; d <= HalfCar + 0.01 && clear; d += 1.125)
                     {
                         Vec q = onLot(t + cu * d);
-                        if (laidAlleys.Near(q, Width) || (lines != null && lines.Near(q, Width)) || parked.Near(q, Width) || parkedDeep.Near(q, Width)) clear = false;
+                        if (laidAlleys.Near(q, Width) || (lines != null && lines.Near(q, Width)) || parked.Near(q, Width) || parkedDeep.Near(q, Width) || ground.InBuilding(q, -1, 0.2)) clear = false;
                     }
                     if (!clear) break;
                     spots.Add(Math.Abs(begins - t));
@@ -815,20 +1110,26 @@ namespace Traffic.Sim
                 door.OutS = mouth.In;
                 door.At = mouth.At;
                 door.Side = mouth.Side;
-                door.Drive = line.ToArray();
-                door.DriveAt = Measure(line);
                 door.ByAlley = true;
                 door.Garage = garage;
-                door.PavedFrom = door.DriveAt[onAlley];
-                double reached = door.DriveAt[onLine];
-                door.Spots = new double[garage ? 1 : spots.Count];
-                // The first to come takes the place furthest in.
-                if (garage) door.Spots[0] = reached + 0.5;
-                else for (int k = 0; k < spots.Count; k++) door.Spots[k] = reached + spots[spots.Count - 1 - k];
+                Vec[] drive = line.ToArray();
+                double[] driveAt = Measure(line);
+                double reached = driveAt[onLine];
+                door.Berths = new Berth[garage ? 1 : spots.Count];
+                // The first to come takes the place furthest in. To leave, a car backs all the way out, as from any driveway,
+                // unless there is somewhere to turn (below).
+                for (int k = 0; k < door.Berths.Length; k++)
+                {
+                    door.Berths[k] = new Berth { In = drive, InAt = driveAt, Stop = garage ? reached + 0.5 : reached + spots[spots.Count - 1 - k], BackTo = 0, Hold = driveAt[mouth.Entering.Count - 1], OutS = mouth.In };
+                }
+                // The lot's own pavement: from where its way leaves the alley.
+                var own = new List<Vec>();
+                for (int i = onAlley; i < drive.Length; i++) own.Add(drive[i]);
+                door.Strips.Add(new Paving { Line = own.ToArray(), Half = 1.35 });
 
                 // The way out. Where the alley runs across the end of the lot, a car backs out on to it beyond the corner, which
                 // leaves it facing the way it came, and drives out forwards. (Where the alley runs in alongside the lot there
-                // is nowhere to turn, and it backs all the way out, as from any driveway.)
+                // is nowhere to turn, and it backs all the way out.)
                 if (!alongside)
                 {
                     var backsTo = new Vec(corner.X + ax * (3 + 2 * inset), corner.Y + ay * (3 + 2 * inset));
@@ -839,17 +1140,27 @@ namespace Traffic.Sim
                     {
                         int turnedIn = back.Count - 1;
                         Straight(back, onLot(begins - cu * furthest));
-                        door.Back = back.ToArray();
-                        door.BackAt = Measure(back);
-                        door.BackSpots = new double[door.Spots.Length];
-                        for (int k = 0; k < door.Spots.Length; k++) door.BackSpots[k] = door.BackAt[turnedIn] + (door.Spots[k] - reached);
+                        Vec[] backLine = back.ToArray();
+                        double[] backAt = Measure(back);
                         // Forwards from there: back along the alley and out to the road.
                         var leave = new List<Vec> { backsTo };
                         Straight(leave, turnsOff);
                         for (int i = cut; i >= 0; i--) leave.Add(alley[i]);
+                        int short_ = leave.Count - 1;
                         for (int i = 1; i < mouth.Leaving.Count; i++) leave.Add(mouth.Leaving[i]);
-                        door.Leave = leave.ToArray();
-                        door.LeaveAt = Measure(leave);
+                        Vec[] leaveLine = leave.ToArray();
+                        double[] leaveAt = Measure(leave);
+                        foreach (Berth b in door.Berths)
+                        {
+                            b.Back = backLine;
+                            b.BackAt = backAt;
+                            b.BackFrom = backAt[turnedIn] + (b.Stop - reached);
+                            b.Leave = leaveLine;
+                            b.LeaveAt = leaveAt;
+                            b.LeaveFrom = 0;
+                            b.LeaveHold = leaveAt[short_];
+                            b.OutS = mouth.Out;
+                        }
                         door.OutS = mouth.Out;
                         var apron = new List<Vec>();
                         for (int i = 0; i <= turnedIn; i++) apron.Add(back[i]);
@@ -896,10 +1207,10 @@ namespace Traffic.Sim
             return new PathPose { X = line[i - 1].X + (line[i].X - line[i - 1].X) * f, Y = line[i - 1].Y + (line[i].Y - line[i - 1].Y) * f, H = Math.Atan2(line[i].Y - line[i - 1].Y, line[i].X - line[i - 1].X) };
         }
 
-        /// <summary>The place and heading a given distance along a door's driveway, from beside the road.</summary>
-        public static PathPose PoseOn(Door door, double along)
+        /// <summary>The place and heading a given distance along the way in to a parking place, from beside the road.</summary>
+        public static PathPose PoseIn(Berth berth, double along)
         {
-            return PoseOn(door.Drive, door.DriveAt, along);
+            return berth.Tail != null && along > berth.Off ? PoseOn(berth.Tail, berth.TailAt, along - berth.Off) : PoseOn(berth.In, berth.InAt, along);
         }
     }
 }

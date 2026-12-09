@@ -84,21 +84,18 @@ namespace Traffic.Lab
                 MeshKit.Spawn("Yards", yards.Build(), MeshKit.Lit(MeshKit.Hex(0x9a9d9f), 0.05f), root, false);
             }
 
-            // Driveways: a strip of concrete from the edge of the road on to the lot and in beside its building, as far
-            // as cars park (Driveways, in the simulation, says where). It lies just over the lawn. Where the strip would
-            // reach on to the road it is held back to the road's edge, so the mouth is flush with it and the paint is not covered.
-            // Alleys, which the lots too deep for a driveway share, are a little wider and a shade darker, and each stretch
-            // is paved once; a lot on one has only its own turning in paved as a driveway.
+            // Driveways: a short straight strip of concrete square off the road, as far in as its car stands; and the way
+            // down the side of a shop to the car park behind it (Driveways, in the simulation, says where). They lie just
+            // over the lawn. Where a strip would reach on to the road it is held back to the road's edge, so the mouth is
+            // flush with it and the paint is not covered. Alleys, which lots behind others share, are a little wider and a
+            // shade darker, and each stretch is paved once.
             if (world.Doors != null)
             {
                 var drives = new SurfaceBuilder(5);
                 var alleys = new SurfaceBuilder(5);
                 foreach (Door door in world.Doors)
                 {
-                    if (door.Drive == null) continue;
-                    var own = new List<Vec>();
-                    for (int i = 0; i < door.Drive.Length; i++) if (door.DriveAt[i] >= door.PavedFrom) own.Add(door.Drive[i]);
-                    Pave(drives, world, own, 1.35, door.ByAlley ? -1 : door.Lane, door.Side, 0.045f);
+                    foreach (Paving strip in door.Strips) Pave(drives, world, strip.Line, strip.Half, strip.Lane, door.Side, 0.045f);
                 }
                 foreach (Alley alley in world.Alleys) Pave(alleys, world, alley.Line, 1.6, alley.Lane, alley.Side, 0.042f);
                 if (!drives.Empty) MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
@@ -138,7 +135,9 @@ namespace Traffic.Lab
                     models = ArtKit.Named(key);
                     shelves[key] = models;
                 }
-                float across = lot.Size * side * (float)EditableMap.LotFill[(int)lot.Kind, lot.Size];
+                // As big as its lot gives it, and where Driveways has stood it: back from the road, or to one side, where
+                // that was needed to leave room for cars or to keep it off a road's pavement.
+                float across = (float)lot.Unit;
                 GameObject go;
                 if (models.Count > 0)
                 {
@@ -147,14 +146,14 @@ namespace Traffic.Lab
                     go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), ArtKit.Shared, parent);
                     go.GetComponent<MeshRenderer>().sharedMaterials = paints;
                     go.transform.localScale = new Vector3(across, across, across);
-                    go.transform.position = MeshKit.ToWorld(lot.Middle.X, lot.Middle.Y, 0.04f);
+                    go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, 0.04f);
                 }
                 else
                 {
                     // No art: a plain block in the zone's color, taller on a bigger lot.
                     float tall = lot.Size == 1 ? 6 : lot.Size == 2 ? 14 : 36;
                     go = MeshKit.Spawn("Building", MeshKit.Box(across, tall, across * 0.8f), MeshKit.Lit(Color.Lerp(MeshKit.Hex(ZoneColors[(int)lot.Kind]), Color.white, 0.55f), 0.1f), parent);
-                    go.transform.position = MeshKit.ToWorld(lot.Middle.X, lot.Middle.Y, tall / 2);
+                    go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, tall / 2);
                 }
                 go.transform.rotation = MeshKit.Heading(lot.Facing);
             }

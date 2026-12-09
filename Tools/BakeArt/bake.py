@@ -389,10 +389,64 @@ def preview(models, path):
     Image.fromarray(sheet).save(path)
 
 
+FOOTPRINTS = os.path.join(ROOT, "Assets", "Scripts", "Sim", "Footprints.cs")
+
+
+def write_footprints(models):
+    """The ground each building covers, for the simulation, which cannot read the art file: it lays
+    driveways and parks cars round the buildings, and has to know where their walls are. In the
+    order the game finds them in, so that a lot's own number picks the same building in both."""
+    kinds = ["", "res", "com", "ind"]
+    lines = []
+    for kind in (1, 2, 3):
+        for size in (1, 2, 3):
+            prefix = "%s/%d/" % (kinds[kind], size)
+            rows = []
+            for m in models:
+                if not m.name.startswith(prefix):
+                    continue
+                v = np.array([x[:3] for x in m.verts])
+                rows.append("new[] { %.3f, %.3f, %.3f, %.3f }" % (v[:, 0].min(), v[:, 0].max(), v[:, 2].min(), v[:, 2].max()))
+            lines.append("            // %s%d\n            new[] { %s }," % (kinds[kind], size, ", ".join(rows) if rows else ""))
+    text = """// Written by Tools/BakeArt/bake.py from the building models. Do not edit: bake again.
+namespace Traffic.Sim
+{
+    /// <summary>
+    /// The ground each building model covers, in the model's own units (a kit building is one unit
+    /// across): from back to front (x, its front toward +x) and from side to side (z). The
+    /// simulation cannot read the art file, and has to know where a building's walls are to lay a
+    /// driveway beside it or park a car in front of it. The models are listed in the order the
+    /// game finds them in, by zone and by the squares their lot is across, so a lot's own number
+    /// picks the same one here as it does where the buildings are drawn (ArtFileTests holds the two in step).
+    /// </summary>
+    public static class Footprints
+    {
+        /// <summary>By (zone - 1) * 3 + (squares across - 1), then by model: back, front, one side, the other.</summary>
+        public static readonly double[][][] All =
+        {
+%s
+        };
+
+        /// <summary>The ground the building on a lot of this zone and size with this number covers. A unit square if there are no models.</summary>
+        public static double[] Of(ZoneKind kind, int size, int seed)
+        {
+            double[][] models = All[((int)kind - 1) * 3 + System.Math.Max(1, System.Math.Min(size, 3)) - 1];
+            return models.Length == 0 ? Plain : models[seed %% models.Length];
+        }
+
+        private static readonly double[] Plain = { -0.5, 0.5, -0.5, 0.5 };
+    }
+}
+""" % "\n".join(lines)
+    with open(FOOTPRINTS, "w", newline="\n") as out:
+        out.write(text)
+
+
 def main():
     models = [bake_vehicle(*v) for v in VEHICLES] + [bake_prop(*p) for p in PROPS] + [bake_building(*b) for b in BUILDINGS]
     models += made.build(Model, palette_index)
     write(models)
+    write_footprints(models)
     print("%d models, %d palette colors, %d bytes" % (len(models), len(palette), os.path.getsize(OUT)))
     for m in models:
         v = np.array([x[:3] for x in m.verts])

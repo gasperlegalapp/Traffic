@@ -12,7 +12,7 @@ namespace Traffic.Sim
     /// the back of the house. It lies on the line between lots, so neighbors share one, and it
     /// keeps off driveways, alleys and roads.
     /// Nothing here is drawn or driven: it is only the lines. The lab's ZoneView paints and
-    /// plants them. Cars do not park in the bays yet: they still stand on their driveways.
+    /// plants them, and Driveways lays the way to each bay for the cars that visit.
     /// </summary>
     public static class Yards
     {
@@ -34,24 +34,82 @@ namespace Traffic.Sim
             wy = ux;
         }
 
+        /// <summary>Behind the building the first of the yard is left clear, for cars to drive across from the way in at the side to the aisle.</summary>
+        public const double CrossAisle = 5.4;
+
+        /// <summary>One bay: where a car stands in it, the way its nose points, the square of the lot's width it is in, and how far behind the building's square it is.</summary>
+        public struct Bay
+        {
+            public Vec At;
+            public double Hx, Hy;
+            public int Column;
+            public double Back;
+        }
+
+        /// <summary>How many bays there are along each side of an aisle on a lot.</summary>
+        private static int Rows(Lot lot)
+        {
+            return lot.Kind != ZoneKind.Commercial || lot.Deep < 1 ? 0 : (int)Math.Floor((lot.Deep * Sq - Margin - 0.3 - CrossAisle) / BayWide);
+        }
+
+        /// <summary>How far behind the building's square the aisles of a lot's car park run.</summary>
+        public static double AisleEnd(Lot lot)
+        {
+            return CrossAisle + Rows(lot) * BayWide - 0.6;
+        }
+
         /// <summary>
-        /// The lines painted on the yards behind shops, each as its two ends. Only commercial
-        /// lots with yard behind the building have them.
+        /// The bays of the car park behind a shop: none unless it is a commercial lot with yard
+        /// enough. Down each square of the lot's width runs an aisle, with a row of bays either
+        /// side, nose to the edge of the lot or to the line between two squares.
+        /// </summary>
+        public static List<Bay> Bays(Lot lot)
+        {
+            var bays = new List<Bay>();
+            int rows = Rows(lot);
+            if (rows < 1) return bays;
+            double ux, uy, wx, wy;
+            Frame(lot, out ux, out uy, out wx, out wy);
+            double half = lot.Size * Sq / 2;
+            for (int c = 0; c < lot.Size; c++)
+            {
+                double left = -half + c * Sq + (c == 0 ? Margin : 0), right = -half + (c + 1) * Sq - (c == lot.Size - 1 ? Margin : 0);
+                for (int k = 0; k < rows; k++)
+                {
+                    double back = CrossAisle + (k + 0.5) * BayWide, t = -half - back;
+                    foreach (int nose in new[] { -1, 1 })
+                    {
+                        double across = nose < 0 ? left + BayDeep / 2 : right - BayDeep / 2;
+                        bays.Add(new Bay { At = new Vec(lot.Middle.X + ux * t + wx * across, lot.Middle.Y + uy * t + wy * across), Hx = wx * nose, Hy = wy * nose, Column = c, Back = back });
+                    }
+                }
+            }
+            return bays;
+        }
+
+        /// <summary>
+        /// The lines painted on the yards behind shops, each as its two ends: only where there is
+        /// a car park that cars can get to (or, with no doors found yet, wherever there could be one).
         /// </summary>
         public static List<Vec[]> Stripes(World world)
         {
             var lines = new List<Vec[]>();
-            foreach (Lot lot in world.Lots)
+            HashSet<int> reached = null;
+            if (world.Doors != null)
             {
-                if (lot.Kind != ZoneKind.Commercial || lot.Deep < 1) continue;
+                reached = new HashSet<int>();
+                foreach (Door door in world.Doors) if (door.Bays) reached.Add(door.Lot);
+            }
+            for (int index = 0; index < world.Lots.Count; index++)
+            {
+                Lot lot = world.Lots[index];
+                int bays = Rows(lot);
+                if (bays < 1 || (reached != null && !reached.Contains(index))) continue;
                 double ux, uy, wx, wy;
                 Frame(lot, out ux, out uy, out wx, out wy);
                 double half = lot.Size * Sq / 2;
-                // From just behind the building's square to just short of the back of the lot, counted back from the road.
-                double from = half + 0.6, to = half + lot.Deep * Sq - Margin - 0.3;
-                int bays = (int)Math.Floor((to - from) / BayWide);
-                if (bays < 2) continue;
-                to = from + bays * BayWide;
+                // From behind the way across to just short of the back of the lot, counted back from the road.
+                double from = half + CrossAisle, to = from + bays * BayWide;
                 Func<double, double, Vec> at = (across, back) => new Vec(lot.Middle.X + wx * across - ux * back, lot.Middle.Y + wy * across - uy * back);
                 for (int c = 0; c <= lot.Size; c++)
                 {
@@ -138,9 +196,18 @@ namespace Traffic.Sim
             {
                 foreach (Door door in world.Doors)
                 {
-                    drives.AddLine(door.Drive);
-                    drives.AddLine(door.Back);
-                    drives.AddLine(door.Leave);
+                    foreach (Paving strip in door.Strips) drives.AddLine(strip.Line);
+                    if (door.Berths == null) continue;
+                    Vec[] last = null;
+                    foreach (Berth berth in door.Berths)
+                    {
+                        // The places of one lot mostly share their lines.
+                        if (berth.In != last) drives.AddLine(berth.In);
+                        last = berth.In;
+                        drives.AddLine(berth.Tail);
+                        drives.AddLine(berth.Back);
+                    }
+                    drives.AddLine(door.Berths[0].Leave);
                 }
             }
             if (world.Alleys != null) foreach (Alley alley in world.Alleys) drives.AddLine(alley.Line);
@@ -186,8 +253,10 @@ namespace Traffic.Sim
                 Frame(lot, out ux, out uy, out wx, out wy);
                 double half = lot.Size * Sq / 2, back = half + lot.Deep * Sq;
                 // Up each side from the back corner as far as the back of the house, in whole pieces.
-                double house = half * EditableMap.LotFill[(int)lot.Kind, Math.Max(1, Math.Min(lot.Size, 3))];
-                int side = (int)Math.Floor((back - house) / Piece + 1e-6);
+                double x0, y0, x1, y1;
+                lot.Building(out x0, out y0, out x1, out y1);
+                double house = Math.Max(Math.Max((lot.Middle.X - x0) * -ux, (lot.Middle.X - x1) * -ux), Math.Max((lot.Middle.Y - y0) * -uy, (lot.Middle.Y - y1) * -uy));
+                int side = (int)Math.Floor((back + Math.Min(-house, 0)) / Piece + 1e-6);
                 Func<double, double, Vec> at = (a, b) => new Vec(lot.Middle.X + wx * a - ux * b, lot.Middle.Y + wy * a - uy * b);
                 // Along the back.
                 for (int k = 0; k < lot.Size * 6; k++)

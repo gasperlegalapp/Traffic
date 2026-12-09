@@ -3,6 +3,46 @@ using System.Collections.Generic;
 
 namespace Traffic.Sim
 {
+    /// <summary>
+    /// One place to park on a lot, and the ways to it and from it. A car comes in along In, from
+    /// beside its lane at the lot's door, and stands at Stop. To leave it backs out: along In as
+    /// far as BackTo, which leaves it beside the lane again; or, where it has somewhere to turn
+    /// (a car park, an alley), along Back, and then drives out forwards along Leave. Lines are
+    /// shared between the places of one lot where they are the same.
+    /// </summary>
+    public sealed class Berth
+    {
+        public Vec[] In;
+        public double[] InAt;
+        /// <summary>Where the last of the way is the place's own (a bay off an aisle that others share): In is followed as far as Off, and Tail from there.</summary>
+        public Vec[] Tail;
+        public double[] TailAt;
+        public double Off;
+        /// <summary>How far along the way in the car stands.</summary>
+        public double Stop;
+        /// <summary>Backing out along In: how far along it the car is beside the lane again, and where it waits, still off the road, for a gap in the traffic.</summary>
+        public double BackTo, Hold;
+        /// <summary>The line it backs along where it does not back along In: it stands at BackFrom along it and backs to its start, which leaves it facing the way out.</summary>
+        public Vec[] Back;
+        public double[] BackAt;
+        public double BackFrom;
+        /// <summary>The way out forwards: from LeaveFrom along it to its end beside the lane, waiting at LeaveHold for a gap.</summary>
+        public Vec[] Leave;
+        public double[] LeaveAt;
+        public double LeaveFrom, LeaveHold;
+        /// <summary>How far along the door's lane the car comes out on to the road.</summary>
+        public double OutS;
+    }
+
+    /// <summary>A strip of pavement that is a lot's own: a driveway from the road to where its cars stand, or the way round to its car park.</summary>
+    public sealed class Paving
+    {
+        public Vec[] Line;
+        public double Half;
+        /// <summary>The lane it runs out to, which its end is held back to the edge of: -1 if it does not reach the road.</summary>
+        public int Lane = -1;
+    }
+
     /// <summary>The place on a road where a lot's cars come out and go in: a lane, and how far along it.</summary>
     public sealed class Door
     {
@@ -15,31 +55,22 @@ namespace Traffic.Sim
         /// <summary>The side of the lane the lot is on, as its traffic sees it: 1 on the right, -1 on the left.</summary>
         public int Side = 1;
         /// <summary>
-        /// The driveway, where there is room for one (see Driveways): the line a car follows from
-        /// beside the lane, round on to the lot and in along the side of its building; how far
-        /// along that line each of its points is; and how far along each parking place is, the
-        /// one furthest in first. All null for a lot with no driveway, whose cars come and go at the roadside.
+        /// The places to park on the lot (see Driveways), the first to be taken first. Null for a
+        /// lot with nowhere to stand in sight, whose cars come and go at the roadside.
         /// </summary>
-        public Vec[] Drive;
-        public double[] DriveAt, Spots;
-        /// <summary>How far along the lane a car comes out on to the road: the same place it turns off, except from an alley, which it leaves forwards, a little further on.</summary>
+        public Berth[] Berths;
+        /// <summary>The lot's own pavement off the road, for drawing.</summary>
+        public List<Paving> Strips = new List<Paving>();
+        /// <summary>How far along the lane a car comes out on to the road where it has no place of its own.</summary>
         public double OutS;
-        /// <summary>
-        /// The lot is reached by an alley that others share: Drive is the whole way in, from the
-        /// road along the alley and on to the lot, and only from PavedFrom along it is the lot's own.
-        /// </summary>
+        /// <summary>The lot is reached by an alley that others share.</summary>
         public bool ByAlley;
-        public double PavedFrom;
+        /// <summary>The places are bays in a car park behind the building.</summary>
+        public bool Bays;
         /// <summary>There is nowhere on the lot to stand: a car goes in out of sight where its one place is, as into a garage, and any number may.</summary>
         public bool Garage;
-        /// <summary>
-        /// The way out of an alley, in two parts. Back: the line a car backs along from its place,
-        /// out on to the alley beyond the corner of the lot, measured from where that leaves it
-        /// (so its places are at BackSpots along it). Leave: from there forwards along the alley
-        /// and out to the road. Null where a car backs out the way it came in.
-        /// </summary>
-        public Vec[] Back, Leave;
-        public double[] BackAt, BackSpots, LeaveAt;
+
+        public int Places => Berths == null ? 0 : Berths.Length;
     }
 
     public enum ResidentState
@@ -78,6 +109,8 @@ namespace Traffic.Sim
         public double Along;
         /// <summary>It has somewhere to go and is on its way out to the road, or waiting beside it for a gap: the door it will drive to.</summary>
         public bool Leaving;
+        /// <summary>On its way out it has seen its gap in the traffic and is pulling out on to the road.</summary>
+        public bool Going;
         public int Next = -1;
         /// <summary>Its car as it stands or rolls on the lot, for drawing, and where that is in Simulation.OffRoad (-1 while it is not there).</summary>
         public Car Standing;
@@ -148,7 +181,7 @@ namespace Traffic.Sim
             placeTaken = new int[Doors.Count][];
             for (int i = 0; i < Doors.Count; i++)
             {
-                placeTaken[i] = new int[Doors[i].Spots == null ? 0 : Doors[i].Spots.Length];
+                placeTaken[i] = new int[Doors[i].Places];
                 for (int k = 0; k < placeTaken[i].Length; k++) placeTaken[i][k] = -1;
             }
             for (int i = 0; i < Doors.Count; i++)
@@ -196,7 +229,7 @@ namespace Traffic.Sim
                 VehicleSpec spec = VehicleSpec.Of(VehicleKind.Car);
                 r.Standing = new Car { Id = r.Id, Vehicle = spec, Len = spec.Len, Wid = spec.Wid, Color = spec.Colors[r.Id % spec.Colors.Length], Drv = DriverParams.Normal, Lane = -1, Resident = index };
             }
-            r.Along = atOnce ? Doors[door].Spots[place] : 0;
+            r.Along = atOnce ? Doors[door].Berths[place].Stop : 0;
             r.Roll = atOnce ? 0 : 1;
             Stand(r, Doors[door]);
             // In a garage it is out of sight once it is in.
@@ -216,9 +249,10 @@ namespace Traffic.Sim
         /// <summary>Set a car where its owner has got to: along the driveway, or the line it backs out by, or the alley it leaves by.</summary>
         private static void Stand(Resident r, Door door)
         {
-            PathPose p = r.Roll == 2 ? Driveways.PoseOn(door.Leave, door.LeaveAt, r.Along)
-                : r.Roll < 0 && door.Back != null ? Driveways.PoseOn(door.Back, door.BackAt, r.Along)
-                : Driveways.PoseOn(door, r.Along);
+            Berth b = door.Berths[r.Spot];
+            PathPose p = r.Roll == 2 ? Driveways.PoseOn(b.Leave, b.LeaveAt, r.Along)
+                : r.Roll < 0 && b.Back != null ? Driveways.PoseOn(b.Back, b.BackAt, r.Along)
+                : Driveways.PoseIn(b, r.Along);
             Car c = r.Standing;
             c.X = c.Cx = p.X;
             c.Y = c.Cy = p.Y;
@@ -232,6 +266,9 @@ namespace Traffic.Sim
         {
             return door.ByAlley && along > 8 && length - along > 12 ? AlleySpeed : RollIn;
         }
+
+        /// <summary>How long a car takes over the last of its way out on to the road once it has seen its gap, seconds: the gap has to last that long.</summary>
+        private const double PullOut = 3;
 
         /// <summary>Take a resident's car out of sight: it is on the road, or parked where there is no place to show it.</summary>
         private void Hide(int index)
@@ -282,10 +319,11 @@ namespace Traffic.Sim
                 // Rolling in along the driveway to its place.
                 if (r.Roll == 1)
                 {
-                    r.Along += RollSpeed(from, r.Along, from.Spots[r.Spot]) * Dt;
-                    if (r.Along >= from.Spots[r.Spot])
+                    double stop = from.Berths[r.Spot].Stop;
+                    r.Along += RollSpeed(from, r.Along, stop) * Dt;
+                    if (r.Along >= stop)
                     {
-                        r.Along = from.Spots[r.Spot];
+                        r.Along = stop;
                         r.Roll = 0;
                     }
                     Stand(r, from);
@@ -312,41 +350,75 @@ namespace Traffic.Sim
                     }
                     r.Next = to;
                     r.Leaving = true;
+                    r.Going = false;
                     if (r.Spot >= 0)
                     {
-                        // Back out the way it came in, or out on to the alley. A place at a business is free for the next to come; one at home is kept.
+                        // Back out the way it came in, or out to where it can turn. A place at a business is free for the next to come; one at home is kept.
+                        Berth out_ = from.Berths[r.Spot];
                         r.Roll = -1;
-                        if (from.Back != null) r.Along = from.BackSpots[r.Spot];
+                        r.Along = out_.Back != null ? out_.BackFrom : out_.Stop;
                         if (!leaving && !from.Garage) placeTaken[r.Place][r.Spot] = -1;
                         Show(i);
                     }
                 }
+                Berth berth = r.Spot >= 0 ? from.Berths[r.Spot] : null;
+                double outS = berth != null ? berth.OutS : from.OutS;
                 if (r.Roll < 0)
                 {
-                    r.Along -= RollOut * Dt;
-                    if (r.Along <= 0)
+                    double to = berth.Back != null ? 0 : berth.BackTo, next = r.Along - RollOut * Dt;
+                    // The last of the way is out on to the road, backwards: it waits off the road until there is a gap for that.
+                    if (berth.Back == null && !r.Going && next < berth.Hold && r.Along >= berth.Hold - 1e-9)
                     {
-                        r.Along = 0;
-                        // On the alley, facing the way it came: forwards from here.
-                        r.Roll = from.Back != null ? 2 : 0;
+                        if (Time < r.Until) continue;
+                        if (Cars.Count >= MaxCars || !DoorClear(from, outS, PullOut))
+                        {
+                            r.Along = berth.Hold;
+                            r.Standing.V = 0;
+                            r.Until = Time + 0.5;
+                            continue;
+                        }
+                        r.Going = true;
+                    }
+                    r.Along = next;
+                    if (r.Along <= to)
+                    {
+                        r.Along = to;
+                        // Where it can turn, it is now facing the way out: forwards from here. Otherwise it is beside the road.
+                        r.Roll = berth.Back != null ? 2 : 0;
+                        if (r.Roll == 2)
+                        {
+                            r.Along = berth.LeaveFrom;
+                            Stand(r, from);
+                            continue;
+                        }
                     }
                     Stand(r, from);
                     if (r.Roll < 0) continue;
+                    r.Standing.V = 0;
                     r.Until = Time;
                 }
                 if (r.Roll == 2)
                 {
-                    double length = from.LeaveAt[from.LeaveAt.Length - 1];
-                    r.Along += RollSpeed(from, r.Along, length) * Dt;
+                    double length = berth.LeaveAt[berth.LeaveAt.Length - 1], next = r.Along + RollSpeed(from, r.Along, length) * Dt;
+                    // It waits short of the road for a gap, and then turns out into it.
+                    if (!r.Going && next > berth.LeaveHold && r.Along <= berth.LeaveHold + 1e-9)
+                    {
+                        if (Time < r.Until) continue;
+                        if (Cars.Count >= MaxCars || !DoorClear(from, outS, PullOut))
+                        {
+                            r.Along = berth.LeaveHold;
+                            r.Standing.V = 0;
+                            r.Until = Time + 0.5;
+                            continue;
+                        }
+                        r.Going = true;
+                    }
+                    r.Along = next;
                     if (r.Along >= length)
                     {
                         r.Along = length;
+                        Stand(r, from);
                         r.Roll = 0;
-                        // Beside the road again: it stands where the way out ends.
-                        PathPose end = Driveways.PoseOn(from.Leave, from.LeaveAt, length);
-                        r.Standing.X = r.Standing.Cx = end.X;
-                        r.Standing.Y = r.Standing.Cy = end.Y;
-                        r.Standing.H = end.H;
                         r.Standing.V = 0;
                         r.Until = Time;
                     }
@@ -358,12 +430,12 @@ namespace Traffic.Sim
                 }
                 // Beside the road: wait for a gap.
                 if (Time < r.Until) continue;
-                if (Cars.Count >= MaxCars || !DoorClear(from))
+                if (Cars.Count >= MaxCars || !DoorClear(from, outS, 0))
                 {
                     r.Until = Time + 0.5;
                     continue;
                 }
-                Car car = AddCar(from.Lane, from.OutS, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation), null, VehicleKind.Car, r.Id);
+                Car car = AddCar(from.Lane, outS, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation), null, VehicleKind.Car, r.Id);
                 // It comes out from beside the road and into its lane, as a car changing lanes comes over.
                 car.Lat = car.LcFrom = from.Side * DoorAside;
                 car.LcT = 0;
@@ -378,6 +450,7 @@ namespace Traffic.Sim
                 r.Car = car;
                 r.Spot = -1;
                 r.Leaving = false;
+                r.Going = false;
                 r.Place = leaving ? r.Next : r.Place;
                 r.Began = Time;
                 r.Ideal = DriveTime(from, Doors[r.Next]);
@@ -459,7 +532,7 @@ namespace Traffic.Sim
         }
 
         /// <summary>Whether a car can pull out at a door without anyone having to brake hard for it.</summary>
-        private bool DoorClear(Door door)
+        private bool DoorClear(Door door, double s, double wait)
         {
             if (!byLaneBuilt) SortByLane();
             byLaneUsed.Add(door.Lane);
@@ -474,8 +547,8 @@ namespace Traffic.Sim
                     if (on.Kind != LaneKind.Connector || on.Next != door.Lane) continue;
                     at = c.S - on.Length;
                 }
-                double behind = door.OutS - at;
-                if (behind < 0 ? -behind < c.Len / 2 + 9 : behind < c.Len / 2 + 10 + c.V * 3 + c.V * c.V / 6) return false;
+                double behind = s - at;
+                if (behind < 0 ? -behind < c.Len / 2 + 9 : behind < c.Len / 2 + 10 + c.V * (3 + wait) + c.V * c.V / 6) return false;
             }
             return true;
         }

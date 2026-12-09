@@ -136,9 +136,14 @@ namespace Traffic.Tests
                 var keepOff = new List<Vec>();
                 foreach (Door door in world.Doors)
                 {
-                    foreach (Vec[] line in new[] { door.Drive, door.Back, door.Leave })
+                    foreach (Paving strip in door.Strips) keepOff.AddRange(strip.Line);
+                    if (door.Berths == null) continue;
+                    foreach (Berth berth in door.Berths)
                     {
-                        if (line != null) keepOff.AddRange(line);
+                        foreach (Vec[] line in new[] { berth.In, berth.Tail, berth.Back, berth.Leave })
+                        {
+                            if (line != null) keepOff.AddRange(line);
+                        }
                     }
                 }
                 foreach (Alley alley in world.Alleys) keepOff.AddRange(alley.Line);
