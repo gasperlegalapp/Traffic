@@ -174,6 +174,9 @@ namespace Traffic.Sim
         public bool Parked;
         /// <summary>Dropping back to get in behind someone in the lane this driver needs: no faster than this, until then (Simulation.DropBack).</summary>
         public double TuckV, TuckUntil;
+        /// <summary>The lane it is holding in for a gap into the lane it needs (see Simulation.LaneHoldPatience), and how long it has stood there.</summary>
+        public int HoldLane = -1;
+        public double HoldFor;
         /// <summary>When this driver may next sound the horn, and when the tires may next be heard: neither goes on and on.</summary>
         public double NextHorn, NextChirp;
         /// <summary>Position on the lane centerline (ignores the sideways offset).</summary>
@@ -274,6 +277,14 @@ namespace Traffic.Sim
         private static readonly double[] CurveLook = { 0, 8, 16, 28, 42, 60 };
         /// <summary>Distance over which a driver who must change lanes gets steadily more insistent.</summary>
         private const double MandatoryDist = 150;
+        /// <summary>
+        /// A driver on the way to a door who is in the wrong lane for the turn, with nothing their own lane allows
+        /// that leads there (straight on is off the map, say), stops this far short of the solid line and waits for
+        /// a gap into the lane they need, for up to this many seconds. Residents used to give the turn up and drive
+        /// off the map: at a jammed avenue, where the left-turn lane was full or they came up on it too fast, one
+        /// drive in six ended that way.
+        /// </summary>
+        private const double LaneHoldShort = 7, LaneHoldPatience = 60;
         /// <summary>A car counts as inside an intersection once its nose is this far past the stop line. Overshooting by less does not.</summary>
         private const double Committed = 0.5;
 
@@ -1125,6 +1136,21 @@ namespace Traffic.Sim
                 // The lane ends ahead: be ready to stop at the end if nobody lets us in.
                 double a = StopFor(lane.Length - car.S - half - 0.5, Binding.End);
                 car.ALead = Math.Min(car.ALead, a);
+            }
+            if (car.Door >= 0 && lane.Kind == LaneKind.Road && lane.Connectors != null && !lane.Allows(car.Turn) && lane.TurnSide[(int)car.Turn] != 0)
+            {
+                if (car.HoldLane != lane.Id)
+                {
+                    car.HoldLane = lane.Id;
+                    car.HoldFor = 0;
+                }
+                double room = lane.Length - car.S - half - NetworkBuilder.SolidLine - LaneHoldShort;
+                Turn other;
+                if (room > -1.5 && car.HoldFor < LaneHoldPatience && !Routes.TurnToward(Routes.CostToLane(Doors[car.Door].Lane), lane, car.Vehicle.CanUTurn, out other, true))
+                {
+                    StopFor(room, Binding.End);
+                    if (car.V < 0.5 && room < 2) car.HoldFor += Dt;
+                }
             }
             double jsDist;
             Binding jsKind;

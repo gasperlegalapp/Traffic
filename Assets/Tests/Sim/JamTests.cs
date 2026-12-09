@@ -65,6 +65,13 @@ namespace Traffic.Tests
             Assert.Greater(sim.Arrived, 400);
             Assert.Greater(sim.Arrived - lastMinutes, 110, "the flow fell away toward the end");
             Assert.LessOrEqual(sim.Squeezes, 8);
+            // Nor do the people who live here give up on a turn and drive off the map. In the wrong lane for a turn, with
+            // nothing their own lane allows that leads home (straight on is the edge of the map), they used to go straight
+            // on: one drive in six ended that way here, mostly where the left-turn lane was full or come upon too fast.
+            // Now they stop short of the solid line and wait for a gap into the lane they need.
+            TestContext.WriteLine("ACC jam, residents: drives " + sim.ResidentTrips + ", lost " + sim.ResidentsLost);
+            Assert.LessOrEqual(sim.ResidentsLost, 1, "residents drove off the map");
+            Assert.Greater(sim.ResidentTrips, 40);
         }
 
         [Test]
