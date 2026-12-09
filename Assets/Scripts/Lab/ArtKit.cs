@@ -243,6 +243,19 @@ namespace Traffic.Lab
             return new Vector2((cell % Side + 0.5f) / Side, (cell / Side + 0.5f) / Side);
         }
 
+        /// <summary>
+        /// Whether a mesh is one of the models' own, which every view shares and none may destroy.
+        /// (The road view destroyed its meshes when the map was rebuilt, the buildings' among them,
+        /// at the end of the frame: after the new view had already been given the same ones. So after
+        /// every change to the map some buildings were gone, and back after the next: the player saw
+        /// driveways and parked cars with no house, and buildings changing whenever a zone was placed.)
+        /// </summary>
+        public static bool Owns(Mesh mesh)
+        {
+            Mesh mine;
+            return mesh != null && meshes.TryGetValue(mesh.name, out mine) && mine == mesh;
+        }
+
         /// <summary>A mesh for a vehicle. Its first part is the paint, its second everything else.</summary>
         public static Mesh MeshOf(ArtModel model)
         {

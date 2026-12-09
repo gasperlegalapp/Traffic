@@ -65,13 +65,17 @@ namespace Traffic.Lab
             var yards = new SurfaceBuilder(6);
             foreach (Lot lot in world.Lots)
             {
-                double half = lot.Size * EditableMap.ZoneSquare / 2 - 0.9;
+                // The whole lot, the yard behind the building included. It lies under the roads' own surface (0.03), so
+                // that where a wide road reaches a little over the edge of a square the road is what shows.
+                Vec low, high;
+                lot.Ground(out low, out high);
+                const double edge = 0.9;
                 var ring = new List<Vec>
                 {
-                    new Vec(lot.Middle.X - half, lot.Middle.Y - half), new Vec(lot.Middle.X + half, lot.Middle.Y - half),
-                    new Vec(lot.Middle.X + half, lot.Middle.Y + half), new Vec(lot.Middle.X - half, lot.Middle.Y + half), new Vec(lot.Middle.X - half, lot.Middle.Y - half),
+                    new Vec(low.X + edge, low.Y + edge), new Vec(high.X - edge, low.Y + edge),
+                    new Vec(high.X - edge, high.Y - edge), new Vec(low.X + edge, high.Y - edge), new Vec(low.X + edge, low.Y + edge),
                 };
-                (lot.Kind == ZoneKind.Residential ? lawns : yards).Fan(lot.Middle, ring, 0.035f);
+                (lot.Kind == ZoneKind.Residential ? lawns : yards).Fan(new Vec((low.X + high.X) / 2, (low.Y + high.Y) / 2), ring, 0.022f);
             }
             if (world.Lots.Count > 0)
             {

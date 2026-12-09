@@ -91,8 +91,10 @@ public static class Program
         string[] ground = { "", "#8fbf6c", "#a9acae", "#a9acae" }, walls = { "", "#d98a6a", "#6f97d6", "#d9b84a" };
         foreach (Lot lot in world.Lots)
         {
-            double h = lot.Size * Sq / 2 - 0.9, bh = lot.Size * Sq / 2 * EditableMap.LotFill[(int)lot.Kind, lot.Size];
-            svg.Append("<rect x='" + n((lot.Middle.X - h + half) * scale) + "' y='" + n((half - lot.Middle.Y - h) * scale) + "' width='" + n(2 * h * scale) + "' height='" + n(2 * h * scale) + "' fill='" + ground[(int)lot.Kind] + "'/>");
+            double bh = lot.Size * Sq / 2 * EditableMap.LotFill[(int)lot.Kind, lot.Size];
+            Vec low, high;
+            lot.Ground(out low, out high);
+            svg.Append("<rect x='" + n((low.X + 0.9 + half) * scale) + "' y='" + n((half - high.Y + 0.9) * scale) + "' width='" + n((high.X - low.X - 1.8) * scale) + "' height='" + n((high.Y - low.Y - 1.8) * scale) + "' fill='" + ground[(int)lot.Kind] + "'/>");
             svg.Append("<rect x='" + n((lot.Middle.X - bh + half) * scale) + "' y='" + n((half - lot.Middle.Y - bh) * scale) + "' width='" + n(2 * bh * scale) + "' height='" + n(2 * bh * scale) + "' fill='" + walls[(int)lot.Kind] + "'/>");
         }
         int with = 0, places = 0, byAlley = 0, garages = 0;

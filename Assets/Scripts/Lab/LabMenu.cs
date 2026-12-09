@@ -111,7 +111,7 @@ namespace Traffic.Lab
             StartWorld(town);
             Sim.UseRoutes = true;
             // Enough coming and going that there is always somebody on the move, and not so much that the town jams: with
-            // these, and the little traffic from outside that Update lets in, about 65 vehicles are out at once, one in six
+            // these, and the little traffic from outside that Update lets in, about 50 vehicles are out at once, one in seven
             // is standing at a stop sign, and twenty minutes went by without a crash (measured outside Unity).
             Sim.HomeStay = 300;
             Sim.AwayStay = 200;

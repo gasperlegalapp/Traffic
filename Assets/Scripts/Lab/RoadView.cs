@@ -1106,7 +1106,8 @@ namespace Traffic.Lab
             foreach (MeshFilter filter in rootObject.GetComponentsInChildren<MeshFilter>(true))
             {
                 Mesh mesh = filter.sharedMesh;
-                if (mesh != null && !kept.Contains(mesh)) Object.Destroy(mesh);
+                // Nor the buildings' models, which the next view is given again (see ArtKit.Owns).
+                if (mesh != null && !kept.Contains(mesh) && !ArtKit.Owns(mesh)) Object.Destroy(mesh);
             }
             Object.Destroy(rootObject);
         }

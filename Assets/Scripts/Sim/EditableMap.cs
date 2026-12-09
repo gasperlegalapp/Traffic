@@ -377,6 +377,7 @@ namespace Traffic.Sim
             copy.Waters = Waters;
             // Shared, not copied: a copy is made to try a road on, many times a second, and trying a road never touches the zones.
             copy.Zones = Zones;
+            copy.Built = Built;
             foreach (EditSegment s in Segments)
             {
                 var piece = new EditSegment { A = s.A, B = s.B, Type = s.Type, Curved = s.Curved, Mid = s.Mid, Ring = s.Ring, Level = s.Level, Locked = s.Locked, Limit = s.Limit, ControlAtA = s.ControlAtA, ControlAtB = s.ControlAtB, LaneAtA = s.LaneAtA, LaneAtB = s.LaneAtB };
@@ -2775,6 +2776,7 @@ namespace Traffic.Sim
             Segments.RemoveAll(s => !s.Locked);
             DropUnusedNodes();
             Zones = new Dictionary<long, ZoneKind>();
+            Built = new List<Lot>();
         }
 
         // ---------------------------------------------------------------- building
@@ -4708,6 +4710,8 @@ namespace Traffic.Sim
             }
             // The zoned squares come last, and only when there are some: a map with none saves as it always did.
             if (Zones.Count > 0) sb.Append('|').Append(ZonesText());
+            // And after them the lots that are built, so that they come back as they were.
+            if (Zones.Count > 0 && Built.Count > 0) sb.Append('|').Append(LotsText());
             return sb.ToString();
         }
 
@@ -4813,6 +4817,7 @@ namespace Traffic.Sim
                     map.Segments.Add(s);
                 }
                 if (halves.Length > 2) map.ReadZones(halves[2]);
+                if (halves.Length > 3) map.ReadLots(halves[3]);
             }
             catch (Exception)
             {

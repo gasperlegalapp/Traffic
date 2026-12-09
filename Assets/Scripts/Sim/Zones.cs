@@ -14,17 +14,60 @@ namespace Traffic.Sim
         Industrial,
     }
 
-    /// <summary>A lot: a square piece of zoned ground with one building on it, one, two or three squares a side.</summary>
+    /// <summary>
+    /// A lot: a piece of zoned ground with one building on it. The building stands on a square of
+    /// ground one, two or three squares a side at the front, next to the road, and the lot may
+    /// run back from there as yard (Deep), so that a house with two more zoned squares behind it
+    /// is one lot of one by three and not three houses one behind another.
+    /// </summary>
     public sealed class Lot
     {
         public ZoneKind Kind;
-        /// <summary>Its square nearest the south-west, and how many squares it is across.</summary>
+        /// <summary>The square its building stands on: its corner nearest the south-west, and how many squares it is across.</summary>
         public int I, J, Size;
+        /// <summary>How many more rows of squares the lot has behind its building.</summary>
+        public int Deep;
+        /// <summary>The middle of the square its building stands on.</summary>
         public Vec Middle;
         /// <summary>The way its building's front faces: toward the road that serves it, along the grid.</summary>
         public double Facing;
         /// <summary>A number of its own, the same every time, for choosing which building stands on it.</summary>
         public int Seed;
+        /// <summary>Whether its front is open toward its road. False if another lot lies all along its front, as when homes are zoned behind a row of shops.</summary>
+        public bool Fronts = true;
+
+        /// <summary>The way it faces as a quarter turn: 0 east, 1 north, 2 west, 3 south.</summary>
+        public int Quarter => (((int)Math.Round(Facing / (Math.PI / 2))) % 4 + 4) % 4;
+
+        /// <summary>All of its squares, yard included: from square (i0, j0) to square (i1, j1).</summary>
+        public void Squares(out int i0, out int j0, out int i1, out int j1)
+        {
+            i0 = I;
+            j0 = J;
+            i1 = I + Size - 1;
+            j1 = J + Size - 1;
+            switch (Quarter)
+            {
+                case 0: i0 -= Deep; break;
+                case 1: j0 -= Deep; break;
+                case 2: i1 += Deep; break;
+                default: j1 += Deep; break;
+            }
+        }
+
+        /// <summary>The ground it takes up, yard included, in meters: two opposite corners.</summary>
+        public void Ground(out Vec low, out Vec high)
+        {
+            int i0, j0, i1, j1;
+            Squares(out i0, out j0, out i1, out j1);
+            low = new Vec((i0 - 0.5) * EditableMap.ZoneSquare, (j0 - 0.5) * EditableMap.ZoneSquare);
+            high = new Vec((i1 + 0.5) * EditableMap.ZoneSquare, (j1 + 0.5) * EditableMap.ZoneSquare);
+        }
+
+        public Lot Copy()
+        {
+            return (Lot)MemberwiseClone();
+        }
     }
 
     /// <summary>A zoned square that shows on the ground: no road lies over it. Built says a building stands on it.</summary>
@@ -41,6 +84,8 @@ namespace Traffic.Sim
     /// of the 1990s, which the player asked for by name: one square grid for everything, zones
     /// as plain squares with no curves, buildings one, two or three squares a side, and a lot
     /// that only develops within three squares of a road.
+    /// What is built stays built (Built): zoning another square or laying another road leaves
+    /// every building that is still on good ground exactly as it was.
     /// A square is 50 ft, the square of simple building; square (i, j) has its middle at
     /// (i, j) squares from the middle of the map, where the grid's lines cross, so a road laid
     /// along the grid runs down the middle of a row of squares and takes them up.
@@ -62,6 +107,17 @@ namespace Traffic.Sim
 
         /// <summary>The squares that have been zoned, by ZoneKey.</summary>
         public Dictionary<long, ZoneKind> Zones = new Dictionary<long, ZoneKind>();
+        /// <summary>
+        /// The lots that have been built on, saved with the drawing. Lots() keeps each for as long
+        /// as its ground is still zoned for it, clear of roads and served the way it faces, and adds
+        /// lots only on ground that has none. The player found that placing one zone changed the
+        /// buildings in the others; with this, nothing that stands is ever rearranged.
+        /// </summary>
+        public List<Lot> Built = new List<Lot>();
+        /// <summary>The most rows of squares a lot runs back from its road, building and yard together.</summary>
+        public const int LotDeepest = 4;
+        /// <summary>How far, in meters, a road's pavement may reach over the edge of a square that is still built on: a wide avenue along the grid covers a meter and a half of the row beside it.</summary>
+        public const double ZoneOverlap = 1.6;
 
         public static long ZoneKey(int i, int j)
         {
@@ -162,31 +218,81 @@ namespace Traffic.Sim
             return best;
         }
 
+        /// <summary>How far a line of points is from a box (0 if it touches or crosses it).</summary>
+        private static double AwayFromBox(Vec[] line, double x0, double y0, double x1, double y1)
+        {
+            double best = double.MaxValue;
+            for (int k = 0; k + 1 < line.Length; k++)
+            {
+                Vec a = line[k], b = line[k + 1];
+                // Does this piece of the line pass through the box? (Cut it down to the part inside, one side at a time.)
+                double t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
+                bool through = true;
+                double[] p = { -dx, dx, -dy, dy }, q = { a.X - x0, x1 - a.X, a.Y - y0, y1 - a.Y };
+                for (int e = 0; e < 4 && through; e++)
+                {
+                    if (Math.Abs(p[e]) < 1e-12)
+                    {
+                        if (q[e] < 0) through = false;
+                        continue;
+                    }
+                    double t = q[e] / p[e];
+                    if (p[e] < 0) t0 = Math.Max(t0, t);
+                    else t1 = Math.Min(t1, t);
+                    if (t0 > t1) through = false;
+                }
+                if (through) return 0;
+                // If not, the nearest they come is at an end of the piece or a corner of the box.
+                foreach (Vec end in new[] { a, b })
+                {
+                    double ex = Math.Max(Math.Max(x0 - end.X, 0), end.X - x1), ey = Math.Max(Math.Max(y0 - end.Y, 0), end.Y - y1);
+                    best = Math.Min(best, Geo.Hypot(ex, ey));
+                }
+                double len2 = dx * dx + dy * dy;
+                for (int c = 0; c < 4; c++)
+                {
+                    double cx = (c & 1) == 0 ? x0 : x1, cy = (c & 2) == 0 ? y0 : y1;
+                    double t = len2 < 1e-12 ? 0 : Geo.Clamp(((cx - a.X) * dx + (cy - a.Y) * dy) / len2, 0, 1);
+                    best = Math.Min(best, Geo.Hypot(cx - (a.X + dx * t), cy - (a.Y + dy * t)));
+                }
+            }
+            return best;
+        }
+
         /// <summary>
         /// What a square can be used for: whether a road lies over it (or water), and whether a
-        /// road near enough can serve it, with the way to that road.
+        /// road near enough can serve it, with the way to the nearest such road (as a quarter
+        /// turn: 0 east, 1 north, 2 west, 3 south) and every way one lies (ways: a bit for each).
+        /// A road lies over a square if its pavement reaches more than ZoneOverlap into it
+        /// anywhere, a corner included. (It was judged from the middle of the square alone, and a
+        /// curve or a slanted road cut the corner off a lot and the building on it: the player
+        /// sent a picture of shops standing in a bend.)
         /// </summary>
-        private void Survey(List<ZoneRoad> roads, int i, int j, out bool taken, out bool served, out double facing, out double away)
+        private void Survey(List<ZoneRoad> roads, int i, int j, out bool taken, out bool served, out int facing, out double away, out int ways)
         {
             Vec middle = SquareMiddle(i, j);
             taken = InWaterAt(middle);
             served = false;
             facing = 0;
+            ways = 0;
             away = double.MaxValue;
-            double reach = (ZoneReach + 0.5) * ZoneSquare;
+            double reach = (ZoneReach + 0.5) * ZoneSquare, h = ZoneSquare / 2;
             foreach (ZoneRoad road in roads)
             {
                 double pad = road.Half + reach;
                 if (middle.X < road.MinX - pad || middle.X > road.MaxX + pad || middle.Y < road.MinY - pad || middle.Y > road.MaxY + pad) continue;
                 Vec on;
                 double d = Away(road.Line, middle, out on);
-                // The pavement reaches well into the square: nothing can be built there.
-                if (road.Blocks && d < road.Half + ZoneSquare * 0.35) taken = true;
-                if (!road.Serves || d - road.Half > reach || d >= away) continue;
+                if (road.Blocks && !taken && d < road.Half + ZoneSquare * 0.75
+                    && AwayFromBox(road.Line, middle.X - h, middle.Y - h, middle.X + h, middle.Y + h) < road.Half - ZoneOverlap) taken = true;
+                if (!road.Serves || d - road.Half > reach) continue;
+                // The front faces the road squarely, along the grid.
+                int toward = (((int)Math.Round(Math.Atan2(on.Y - middle.Y, on.X - middle.X) / (Math.PI / 2))) % 4 + 4) % 4;
+                ways |= 1 << toward;
+                if (d >= away) continue;
                 away = d;
                 served = true;
-                // The front faces the road squarely, along the grid.
-                facing = Math.Round(Math.Atan2(on.Y - middle.Y, on.X - middle.X) / (Math.PI / 2)) * (Math.PI / 2);
+                facing = toward;
             }
         }
 
@@ -200,8 +306,9 @@ namespace Traffic.Sim
         public bool RoadOn(int i, int j)
         {
             bool taken, served;
-            double facing, away;
-            Survey(ZoneRoads(), i, j, out taken, out served, out facing, out away);
+            int facing, ways;
+            double away;
+            Survey(ZoneRoads(), i, j, out taken, out served, out facing, out away, out ways);
             return taken;
         }
 
@@ -218,21 +325,37 @@ namespace Traffic.Sim
         }
 
         /// <summary>
-        /// Out of a thousand squares of each zone, how many start a big lot three squares across,
-        /// and how many one of two, where there is room. A big lot covers nine squares or four, so
-        /// these put about a tenth of residential ground, a third of commercial and nearly half
-        /// of industrial under the largest buildings.
+        /// Out of a thousand squares at the front of each zone, how many start a big lot whose
+        /// building is three squares across, and how many one of two, where there is room. They
+        /// put about a tenth of residential ground, a third of commercial and nearly half of
+        /// industrial under the largest buildings.
         /// </summary>
-        private static readonly int[] ShareOfThree = { 0, 12, 35, 50 }, ShareOfTwo = { 0, 80, 110, 120 };
+        private static readonly int[] ShareOfThree = { 0, 36, 105, 150 }, ShareOfTwo = { 0, 160, 220, 240 };
+
+        private static readonly int[] AheadX = { 1, 0, -1, 0 }, AheadY = { 0, 1, 0, -1 };
+
+        /// <summary>A square that can be built on: its zone, the way to its nearest road, and every way a road lies.</summary>
+        private struct Plot
+        {
+            public ZoneKind Kind;
+            public int Facing, Ways;
+        }
 
         /// <summary>
         /// The lots that the zoned squares make: every zoned square that no road lies over and
-        /// that a street or an avenue comes within three squares of belongs to one. Where a
-        /// whole block of squares of one zone is free, some blocks are one bigger lot, two or
-        /// three squares across. Which ones is settled by where the block is, so the same
-        /// squares always give the same lots, and zoning ground that is out of reach of these
-        /// never rearranges them. (A block may start on any square: the three rows a street
-        /// serves do not line up with any fixed pattern of threes.)
+        /// that a street or an avenue comes within three squares of belongs to one.
+        /// What is built stays (Built): a lot is kept while the ground its building stands on is
+        /// still zoned for it and clear, and a road still serves it the way it faces. Ground
+        /// with no lot yet is then divided up from the road back. The squares next to the road
+        /// are the fronts; a few of them, settled by where they are, start a lot with a building
+        /// two or three squares across, where a block that size is free, and each of the rest
+        /// starts a lot one square wide. Every lot then takes the zoned squares behind it as
+        /// yard, as far back as the zone and the road's reach go. The player asked for that: two
+        /// homes zoned one behind the other were two houses, the back one with a driveway squeezed
+        /// past the front one, and "it should be a longer, like a 1x2 kind of zone thing, or
+        /// 1x3... that has to become like one unit". A square zoned in front of a building
+        /// brings it forward to the road.
+        /// This changes Built, which is saved with the drawing.
         /// </summary>
         public List<Lot> Lots()
         {
@@ -243,71 +366,219 @@ namespace Traffic.Sim
         public List<Lot> Lots(List<ZonedSquare> squares)
         {
             var lots = new List<Lot>();
-            if (Zones.Count == 0) return lots;
+            if (Zones.Count == 0)
+            {
+                Built.Clear();
+                return lots;
+            }
             var open = new List<long>();
             List<ZoneRoad> roads = ZoneRoads();
-            // The squares that can be built on: their zone, the way to their road and how far it is.
-            var free = new Dictionary<long, double[]>();
-            var kinds = new Dictionary<long, ZoneKind>();
+            // The squares that can be built on.
+            var free = new Dictionary<long, Plot>();
             foreach (KeyValuePair<long, ZoneKind> zone in Zones)
             {
                 int i = (int)(zone.Key >> 32), j = (int)(uint)(zone.Key & 0xffffffff);
                 bool taken, served;
-                double facing, away;
-                Survey(roads, i, j, out taken, out served, out facing, out away);
+                int facing, ways;
+                double away;
+                Survey(roads, i, j, out taken, out served, out facing, out away, out ways);
                 if (!taken) open.Add(zone.Key);
                 if (taken || !served) continue;
-                free[zone.Key] = new[] { facing, away };
-                kinds[zone.Key] = zone.Value;
+                free[zone.Key] = new Plot { Kind = zone.Value, Facing = facing, Ways = ways };
             }
+            var owner = new Dictionary<long, Lot>();
+
+            // What is built stays, where the ground under the building is still good and its road is still there.
+            var kept = new List<Lot>();
+            foreach (Lot lot in Built)
+            {
+                if (lot.Size < 1 || lot.Size > 3) continue;
+                int q = lot.Quarter;
+                bool good = true, served = false;
+                for (int a = 0; a < lot.Size && good; a++)
+                {
+                    for (int b = 0; b < lot.Size && good; b++)
+                    {
+                        long k = ZoneKey(lot.I + a, lot.J + b);
+                        Plot plot;
+                        if (owner.ContainsKey(k) || !free.TryGetValue(k, out plot) || plot.Kind != lot.Kind) good = false;
+                        else if ((plot.Ways >> q & 1) != 0) served = true;
+                    }
+                }
+                if (!good || !served) continue;
+                for (int a = 0; a < lot.Size; a++) for (int b = 0; b < lot.Size; b++) owner[ZoneKey(lot.I + a, lot.J + b)] = lot;
+                kept.Add(lot);
+            }
+            // Each keeps as much of its yard as is still good, from the building back.
+            foreach (Lot lot in kept)
+            {
+                int had = Math.Min(lot.Deep, LotDeepest - lot.Size);
+                lot.Deep = 0;
+                while (lot.Deep < had && TakeRow(lot, free, owner, false)) { }
+            }
+            // A building with ground of its own kind newly zoned all along its front, toward the road, gives way: the lot
+            // is made again from the road back.
+            for (int n = kept.Count - 1; n >= 0; n--)
+            {
+                Lot lot = kept[n];
+                int q = lot.Quarter;
+                bool behind = true;
+                foreach (long k in Row(lot, -1))
+                {
+                    Plot plot;
+                    if (owner.ContainsKey(k) || !free.TryGetValue(k, out plot) || plot.Kind != lot.Kind || plot.Facing != q) behind = false;
+                }
+                if (!behind) continue;
+                int i0, j0, i1, j1;
+                lot.Squares(out i0, out j0, out i1, out j1);
+                for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) owner.Remove(ZoneKey(i, j));
+                kept.RemoveAt(n);
+            }
+            // And takes in ground newly zoned behind it.
+            foreach (Lot lot in kept) while (lot.Size + lot.Deep < LotDeepest && TakeRow(lot, free, owner, true)) { }
+
+            // New lots, on the ground that has none.
             var keys = new List<long>(free.Keys);
             keys.Sort();
-            var used = new HashSet<long>();
-            foreach (int size in new[] { 3, 2, 1 })
+            for (int round = 0; ; round++)
             {
+                // The fronts: squares with nothing ahead of them, toward their road, that they could be the yard of.
+                var fronts = new List<long>();
+                var isFront = new HashSet<long>();
                 foreach (long key in keys)
                 {
-                    if (used.Contains(key)) continue;
+                    if (owner.ContainsKey(key)) continue;
+                    Plot plot = free[key], ahead;
                     int i = (int)(key >> 32), j = (int)(uint)(key & 0xffffffff);
-                    ZoneKind kind = kinds[key];
-                    int oi = i, oj = j;
-                    if (size > 1)
+                    long next = ZoneKey(i + AheadX[plot.Facing], j + AheadY[plot.Facing]);
+                    if (!owner.ContainsKey(next) && free.TryGetValue(next, out ahead) && ahead.Kind == plot.Kind && ahead.Facing == plot.Facing) continue;
+                    fronts.Add(key);
+                    isFront.Add(key);
+                }
+                if (fronts.Count == 0) break;
+                var made = new List<Lot>();
+                foreach (int size in new[] { 3, 2, 1 })
+                {
+                    // Ground left over behind other lots (the rounds after the first) only makes small ones.
+                    if (round > 0 && size > 1) continue;
+                    foreach (long key in fronts)
                     {
-                        int share = size == 3 ? ShareOfThree[(int)kind] : ShareOfTwo[(int)kind];
-                        if (Mix(oi, oj, size) % 1000 >= share) continue;
-                    }
-                    bool whole = true;
-                    double nearest = double.MaxValue, facing = 0;
-                    for (int a = 0; a < size && whole; a++)
-                    {
-                        for (int b = 0; b < size && whole; b++)
+                        if (owner.ContainsKey(key)) continue;
+                        Plot plot = free[key];
+                        int i = (int)(key >> 32), j = (int)(uint)(key & 0xffffffff), q = plot.Facing;
+                        if (size > 1 && Mix(i, j, size) % 1000 >= (size == 3 ? ShareOfThree[(int)plot.Kind] : ShareOfTwo[(int)plot.Kind])) continue;
+                        // A block that size, with this square at one end of its front: along the road one way, and back from it.
+                        int alongX = AheadX[q] == 0 ? 1 : 0, alongY = 1 - alongX;
+                        bool whole = true;
+                        for (int a = 0; a < size && whole; a++)
                         {
-                            long k = ZoneKey(oi + a, oj + b);
-                            ZoneKind there;
-                            double[] f;
-                            if (used.Contains(k) || !kinds.TryGetValue(k, out there) || there != kind || !free.TryGetValue(k, out f)) whole = false;
-                            else if (f[1] < nearest)
+                            for (int b = 0; b < size && whole; b++)
                             {
-                                nearest = f[1];
-                                facing = f[0];
+                                long k = ZoneKey(i + a * alongX - b * AheadX[q], j + a * alongY - b * AheadY[q]);
+                                Plot there;
+                                if (owner.ContainsKey(k) || !free.TryGetValue(k, out there) || there.Kind != plot.Kind || there.Facing != q) whole = false;
+                                else if (b == 0 && !isFront.Contains(k)) whole = false;
                             }
                         }
+                        if (!whole) continue;
+                        int oi = i + Math.Min(0, -(size - 1) * AheadX[q]), oj = j + Math.Min(0, -(size - 1) * AheadY[q]);
+                        var lot = new Lot { Kind = plot.Kind, I = oi, J = oj, Size = size, Facing = q * (Math.PI / 2) };
+                        for (int a = 0; a < size; a++) for (int b = 0; b < size; b++) owner[ZoneKey(oi + a, oj + b)] = lot;
+                        made.Add(lot);
                     }
-                    if (!whole) continue;
-                    for (int a = 0; a < size; a++) for (int b = 0; b < size; b++) used.Add(ZoneKey(oi + a, oj + b));
-                    lots.Add(new Lot
-                    {
-                        Kind = kind, I = oi, J = oj, Size = size, Facing = facing, Seed = Mix(oi, oj, size + 7),
-                        Middle = new Vec((oi + (size - 1) / 2.0) * ZoneSquare, (oj + (size - 1) / 2.0) * ZoneSquare),
-                    });
                 }
+                foreach (Lot lot in made) while (lot.Size + lot.Deep < LotDeepest && TakeRow(lot, free, owner, true)) { }
+                kept.AddRange(made);
+                // What is left now lies behind a lot that could not take it: a wide lot whose back row partly looks to
+                // another road, as it does toward the corner of a block. Any lot that ends beside such ground takes it as
+                // yard, whichever road it looks to, sooner than a building go up there with another in front of it.
+                kept.Sort((x, y) => ZoneKey(x.I, x.J).CompareTo(ZoneKey(y.I, y.J)));
+                foreach (Lot lot in kept) while (lot.Size + lot.Deep < LotDeepest && TakeRow(lot, free, owner, false)) { }
+            }
+
+            kept.Sort((x, y) => ZoneKey(x.I, x.J).CompareTo(ZoneKey(y.I, y.J)));
+            Built.Clear();
+            foreach (Lot lot in kept)
+            {
+                // Facing is kept as one of four exact values, so that it reads back from the save as it was.
+                int q = lot.Quarter;
+                lot.Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2);
+                lot.Seed = Mix(lot.I, lot.J, lot.Size + 7);
+                lot.Middle = new Vec((lot.I + (lot.Size - 1) / 2.0) * ZoneSquare, (lot.J + (lot.Size - 1) / 2.0) * ZoneSquare);
+                lot.Fronts = false;
+                foreach (long k in Row(lot, -1)) if (!owner.ContainsKey(k)) lot.Fronts = true;
+                Built.Add(lot);
+                // The world is given copies: a lot that changes later must not change under a world already built.
+                lots.Add(lot.Copy());
             }
             if (squares != null)
             {
                 open.Sort();
-                foreach (long key in open) squares.Add(new ZonedSquare { I = (int)(key >> 32), J = (int)(uint)(key & 0xffffffff), Kind = Zones[key], Built = used.Contains(key) });
+                foreach (long key in open) squares.Add(new ZonedSquare { I = (int)(key >> 32), J = (int)(uint)(key & 0xffffffff), Kind = Zones[key], Built = owner.ContainsKey(key) });
             }
             return lots;
+        }
+
+        /// <summary>The squares of one row of a lot: row 0 is the front of its building, counting back from the road; -1 is the row ahead of it.</summary>
+        private static List<long> Row(Lot lot, int row)
+        {
+            int q = lot.Quarter;
+            var list = new List<long>();
+            for (int a = 0; a < lot.Size; a++)
+            {
+                // The front row of the building's square is its edge on the side it faces.
+                int i = lot.I, j = lot.J;
+                if (AheadX[q] == 0) i += a;
+                else j += a;
+                if (q == 0) i += lot.Size - 1;
+                else if (q == 1) j += lot.Size - 1;
+                list.Add(ZoneKey(i - row * AheadX[q], j - row * AheadY[q]));
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Give a lot one more row of yard behind it, if every square of that row is free, zoned
+        /// as the lot is and belongs to no lot. A row it did not have before must also look to
+        /// the same road as the lot does: ground nearer another road fronts on that one.
+        /// </summary>
+        private static bool TakeRow(Lot lot, Dictionary<long, Plot> free, Dictionary<long, Lot> owner, bool fresh)
+        {
+            List<long> row = Row(lot, lot.Size + lot.Deep);
+            int q = lot.Quarter;
+            foreach (long k in row)
+            {
+                Plot plot;
+                if (owner.ContainsKey(k) || !free.TryGetValue(k, out plot) || plot.Kind != lot.Kind) return false;
+                if (fresh && plot.Facing != q) return false;
+            }
+            foreach (long k in row) owner[k] = lot;
+            lot.Deep++;
+            return true;
+        }
+
+        /// <summary>The lots that are built, as text, for saving: zone, square, size, yard and the way each faces.</summary>
+        private string LotsText()
+        {
+            var sb = new StringBuilder();
+            foreach (Lot lot in Built)
+            {
+                sb.Append((int)lot.Kind).Append(',').Append(lot.I.ToString(CultureInfo.InvariantCulture)).Append(',').Append(lot.J.ToString(CultureInfo.InvariantCulture)).Append(',')
+                    .Append(lot.Size).Append(',').Append(lot.Deep).Append(',').Append(lot.Quarter).Append(';');
+            }
+            return sb.ToString();
+        }
+
+        private void ReadLots(string text)
+        {
+            foreach (string item in text.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] f = item.Split(',');
+                if (f.Length < 6) continue;
+                int kind = int.Parse(f[0], CultureInfo.InvariantCulture), size = int.Parse(f[3], CultureInfo.InvariantCulture), deep = int.Parse(f[4], CultureInfo.InvariantCulture), q = int.Parse(f[5], CultureInfo.InvariantCulture);
+                if (kind < 1 || kind > 3 || size < 1 || size > 3 || deep < 0 || deep > LotDeepest || q < 0 || q > 3) continue;
+                Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
+            }
         }
 
         /// <summary>The zoned squares as text, for saving: runs of squares along each row.</summary>

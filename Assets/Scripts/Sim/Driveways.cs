@@ -121,7 +121,10 @@ namespace Traffic.Sim
                 for (int i = 0; i < world.Lots.Count; i++)
                 {
                     Lot lot = world.Lots[i];
-                    for (int x = 0; x < lot.Size; x++) for (int y = 0; y < lot.Size; y++) LotOf[Key(lot.I + x, lot.J + y)] = i;
+                    // All of its squares, the yard behind the building included: no alley runs through a lot.
+                    int i0, j0, i1, j1;
+                    lot.Squares(out i0, out j0, out i1, out j1);
+                    for (int x = i0; x <= i1; x++) for (int y = j0; y <= j1; y++) LotOf[Key(x, y)] = i;
                     // From the middle of its front, the side that faces its road.
                     double half = lot.Size * Sq / 2;
                     var front = new Vec(lot.Middle.X + Math.Cos(lot.Facing) * half, lot.Middle.Y + Math.Sin(lot.Facing) * half);
@@ -343,7 +346,11 @@ namespace Traffic.Sim
                     // both taken by them, and is reached by an alley instead. (It used to be given a driveway down the line
                     // between two lots, where its cars then stood in the way of any alley to the lots behind it.)
                     bool laid = Lay(door, lot, lane, first, false) || Lay(door, lot, lane, -first, false);
-                    if (!laid) without.Add(Doors.Count);
+                    // Only a lot with another across its front looks for an alley. One at the road that has no room for a
+                    // driveway (a corner lot, whose driveway would come out too near the intersection) keeps a plain door at
+                    // the curb: now that a lot runs back from the road as one piece, an alley to it would cut through the
+                    // yards of the whole block.
+                    if (!laid && !lot.Fronts) without.Add(Doors.Count);
                     Doors.Add(door);
                 }
             }
