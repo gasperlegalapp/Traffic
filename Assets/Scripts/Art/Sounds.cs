@@ -16,8 +16,7 @@ namespace Traffic.Art
     /// <summary>
     /// Every sound in the game, made here from arithmetic: there are no recordings, so there is
     /// nothing to download or to license. The player agreed to feedback for building, a hum of
-    /// traffic, the events worth hearing (crashes, a horn, tires, the school bus, a car backing
-    /// out) and birds, crickets and a little music, all kept subdued: "you notice it mostly when
+    /// traffic, the events worth hearing (crashes, a horn, tires, the school bus) and birds, crickets and a little music, all kept subdued: "you notice it mostly when
     /// it's missing". It has no Unity references, so the tests can check every sound and
     /// Tools/SoundPreview can write them out to be listened to.
     /// A recording put in Assets/Resources/Audio under a sound's name is played instead of the
@@ -29,11 +28,16 @@ namespace Traffic.Art
         /// <summary>Samples a second for the short sounds, and for the ones that repeat (which are long, and have little in them above 8 kHz).</summary>
         public const int Rate = 44100, LoopRate = 22050;
 
-        /// <summary>The short sounds, played once each time.</summary>
+        /// <summary>
+        /// The short sounds, played once each time. (There were two more, a car starting on its
+        /// lot and beeps as it backed out. The player heard them and had both taken out: the
+        /// first "sounds like a fart", the second was "very annoying". A car leaving its lot is
+        /// silent. If either comes back it should be a recording, not something made here.)
+        /// </summary>
         public static readonly string[] Shots =
         {
             "click", "menu", "tool", "wheel", "lay", "layBig", "snap", "no", "bulldoze", "zone", "pop", "undo", "redo", "drive", "build",
-            "bump", "crash", "horn", "hornLong", "chirp", "air", "beeper", "start",
+            "bump", "crash", "horn", "hornLong", "chirp", "air",
         };
 
         /// <summary>The sounds that repeat for as long as they are wanted.</summary>
@@ -341,34 +345,6 @@ namespace Traffic.Art
                     Hiss(s, rate, dice, 0.6, 0.02, 2200, 2200, 1.5, 0.5, 120);
                     peak = 0.45;
                     break;
-                case "beeper":
-                    // Backing out: three beeps.
-                    s = Blank(1.15, rate);
-                    for (int i = 0; i < 3; i++) Note(s, rate, i * 0.38, 0.2, 1245, 1245, 1, 1.5, 0.3);
-                    peak = 0.35;
-                    break;
-                case "start":
-                    {
-                        // A car starting: the starter turning over, and the engine catching and settling.
-                        s = Blank(1.3, rate);
-                        var soften = new Band(rate, 900, 0.7, true);
-                        double phase = 0;
-                        for (int i = 0; i < s.Length; i++)
-                        {
-                            double t = i / (double)rate;
-                            bool caught = t > 0.42;
-                            double pitch = caught ? 46 + 30 * Math.Exp(-(t - 0.42) * 5) : 82;
-                            phase += pitch / rate;
-                            double saw = (phase % 1) * 2 - 1;
-                            // The starter chugs; the engine, once it catches, is steadier and dies away.
-                            double chug = caught ? 1 : 0.55 + 0.45 * Math.Sin(2 * Math.PI * 13 * t);
-                            double loud = caught ? Math.Exp(-(t - 0.42) * 2.6) : 0.7;
-                            double edge = Math.Min(1, Math.Min(t / 0.02, (1.3 - t) / 0.2));
-                            s[i] = soften.Run(saw * chug + dice.Hiss() * 0.25) * loud * edge;
-                        }
-                        peak = 0.5;
-                        break;
-                    }
                 case "hum":
                     {
                         // Traffic from a little way off: a low rumble with tires on the road in it, rising and falling slowly.

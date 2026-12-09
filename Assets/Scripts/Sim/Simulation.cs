@@ -238,10 +238,6 @@ namespace Traffic.Sim
         Chirp,
         /// <summary>A school bus pulling up at a stop.</summary>
         BusStop,
-        /// <summary>A resident's car starting up on its lot.</summary>
-        EngineStart,
-        /// <summary>A resident's car beginning to back out.</summary>
-        BackingUp,
     }
 
     /// <summary>Something that happened in the traffic and might be heard, and where.</summary>

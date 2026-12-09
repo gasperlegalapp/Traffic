@@ -19,7 +19,7 @@ public static class Program
         new[] { "bulldoze", "Bulldozed" }, new[] { "zone", "Ground zoned" }, new[] { "pop", "Buildings going up" }, new[] { "undo", "Undo" }, new[] { "redo", "Redo" },
         new[] { "drive", "Drive: the roads opened to traffic" }, new[] { "build", "Back to building" },
         new[] { "bump", "A fender bender" }, new[] { "crash", "A wreck" }, new[] { "horn", "A horn: somebody cut off" }, new[] { "hornLong", "A horn: somebody held up" },
-        new[] { "chirp", "Tires under hard braking" }, new[] { "air", "The school bus stopping" }, new[] { "beeper", "A car backing out" }, new[] { "start", "A car starting" },
+        new[] { "chirp", "Tires under hard braking" }, new[] { "air", "The school bus stopping" },
         new[] { "hum", "Traffic (repeats)" }, new[] { "birds", "Birds, by day (repeats)" }, new[] { "crickets", "Crickets, by night (repeats)" }, new[] { "music", "Music (repeats)" },
     };
 

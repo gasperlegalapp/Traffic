@@ -888,9 +888,6 @@ namespace Traffic.Lab
                     case NoiseKind.HornLong: sound.At("hornLong", noise.X, noise.Y, 520, 0.75f, 2.5f); break;
                     case NoiseKind.Chirp: sound.At("chirp", noise.X, noise.Y, 480, 0.8f, 0.6f); break;
                     case NoiseKind.BusStop: sound.At("air", noise.X, noise.Y, 420, 0.8f, 1.5f); break;
-                    // A car on its lot is a small thing: heard only from close in.
-                    case NoiseKind.EngineStart: sound.At("start", noise.X, noise.Y, 300, 0.7f, 0.8f); break;
-                    case NoiseKind.BackingUp: sound.At("beeper", noise.X, noise.Y, 300, 0.55f, 2.5f, 0.9f); break;
                 }
             }
             Sim.Noises.Clear();

@@ -319,11 +319,6 @@ namespace Traffic.Sim
                         if (from.Back != null) r.Along = from.BackSpots[r.Spot];
                         if (!leaving && !from.Garage) placeTaken[r.Place][r.Spot] = -1;
                         Show(i);
-                        if (Noisy)
-                        {
-                            Heard(NoiseKind.EngineStart, r.Standing.X, r.Standing.Y);
-                            Heard(NoiseKind.BackingUp, r.Standing.X, r.Standing.Y);
-                        }
                     }
                 }
                 if (r.Roll < 0)

@@ -103,21 +103,6 @@ namespace Traffic.Tests
             // But not all the time: a horn is an event, not a background.
             int horns = (heard.ContainsKey(NoiseKind.Horn) ? heard[NoiseKind.Horn] : 0) + (heard.ContainsKey(NoiseKind.HornLong) ? heard[NoiseKind.HornLong] : 0);
             Assert.Less(horns, 120);
-
-            // Residents are heard starting up and backing out.
-            EditableMap map;
-            var town = new Simulation(ResidentTests.Town(3, out map), 4) { ArrivalsPerMinute = 0, HomeStay = 60, AwayStay = 40, Noisy = true };
-            town.Settle();
-            int starts = 0, backing = 0;
-            for (int i = 0; i < 30 * 200; i++)
-            {
-                town.Step();
-                starts += town.Noises.Count(n => n.Kind == NoiseKind.EngineStart);
-                backing += town.Noises.Count(n => n.Kind == NoiseKind.BackingUp);
-                town.Noises.Clear();
-            }
-            Assert.Greater(starts, 20);
-            Assert.AreEqual(starts, backing);
         }
     }
 }

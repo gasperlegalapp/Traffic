@@ -454,7 +454,7 @@ namespace Traffic.Lab
             }
             AudioListener.volume = Mathf.Clamp01(GameSettings.Master);
             GUILayout.Space(6);
-            GUILayout.Label("Horns, tires, a car backing out and the like are heard only with the view close to where they happen, and louder the closer it is. From high above the map there is only the music, and birds or crickets.", menuNote);
+            GUILayout.Label("Horns, tires, a school bus stopping and the like are heard only with the view close to where they happen, and louder the closer it is. From high above the map there is only the music, and birds or crickets.", menuNote);
             GUILayout.Space(6);
             GUILayout.Label("Sound comes out of whatever Windows has set as its output; the game has no choice of its own to offer there.", menuNote);
         }
