@@ -398,6 +398,56 @@ namespace Traffic.Lab
             if (Rand(seed, 2, 0) > 0.5f) Lobe(new Vector3(at.x + spread * 0.7f, at.y + spread * 0.35f, at.z + spread * 0.3f), spread * 0.7f, 0.7f, 0, seed + 9, at, span, turn, leaf);
         }
 
+        /// <summary>
+        /// A clipped hedge along a straight line on the ground: wider at the foot than at the top,
+        /// its top not quite level, covered with the same leaves as the bushes. It is plain
+        /// faces, a few to every couple of meters, since a town has a great length of hedge.
+        /// </summary>
+        public void Hedge(Traffic.Sim.Vec from, Traffic.Sim.Vec to, float foot, float top, float tall, int leaf, int seed)
+        {
+            float length = Mathf.Sqrt((float)((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y)));
+            if (length < 0.05f) return;
+            int parts = Mathf.Max(1, Mathf.RoundToInt(length / 2.5f));
+            float dx = (float)(to.X - from.X) / length, dy = (float)(to.Y - from.Y) / length;
+            // The picture's column for this leaf color, a little in from its edges.
+            float u0 = (leaf + 0.04f) / ArtKit.LeafCount, u1 = (leaf + 0.96f) / ArtKit.LeafCount;
+            Vector3 Corner(float along, float aside, float up)
+            {
+                return MeshKit.ToWorld(from.X + dx * along - dy * aside, from.Y + dy * along + dx * aside, up);
+            }
+            void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, float v0, float v1, bool mirrored)
+            {
+                int first = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+                for (int i = 0; i < 4; i++) normals.Add(normal);
+                float ua = mirrored ? u1 : u0, ub = mirrored ? u0 : u1;
+                uvs.Add(new Vector2(ua, v0)); uvs.Add(new Vector2(ub, v0)); uvs.Add(new Vector2(ub, v1)); uvs.Add(new Vector2(ua, v1));
+                // Both ways round: only the one that faces out is ever seen.
+                tris.Add(first); tris.Add(first + 1); tris.Add(first + 2); tris.Add(first); tris.Add(first + 2); tris.Add(first + 3);
+                tris.Add(first); tris.Add(first + 2); tris.Add(first + 1); tris.Add(first); tris.Add(first + 3); tris.Add(first + 2);
+            }
+            float High(int k)
+            {
+                return tall * (0.93f + 0.14f * Rand(seed, 21, k));
+            }
+            Vector3 left = MeshKit.ToWorld(-dy, dx, 0), along1 = MeshKit.ToWorld(dx, dy, 0);
+            left.y = 0;
+            along1.y = 0;
+            float lean = (foot - top) / tall;
+            for (int k = 0; k < parts; k++)
+            {
+                float a = length * k / parts, b = length * (k + 1) / parts, ha = High(k), hb = High(k + 1);
+                bool mirrored = (k & 1) == 1;
+                // One side, the other, and the top.
+                Face(Corner(a, foot, 0), Corner(b, foot, 0), Corner(b, top, hb), Corner(a, top, ha), (left + Vector3.up * lean).normalized, 0.04f, 0.6f, mirrored);
+                Face(Corner(b, -foot, 0), Corner(a, -foot, 0), Corner(a, -top, ha), Corner(b, -top, hb), (-left + Vector3.up * lean).normalized, 0.04f, 0.6f, mirrored);
+                Face(Corner(a, top, ha), Corner(b, top, hb), Corner(b, -top, hb), Corner(a, -top, ha), Vector3.up, 0.6f, 0.96f, mirrored);
+            }
+            // And each end.
+            Face(Corner(0, -foot, 0), Corner(0, foot, 0), Corner(0, top, High(0)), Corner(0, -top, High(0)), -along1, 0.04f, 0.6f, false);
+            Face(Corner(length, foot, 0), Corner(length, -foot, 0), Corner(length, -top, High(parts)), Corner(length, top, High(parts)), along1, 0.04f, 0.6f, false);
+        }
+
         public Mesh Build()
         {
             var mesh = new Mesh { name = "Tree tops" };

@@ -97,6 +97,7 @@ public static class Program
             svg.Append("<rect x='" + n((low.X + 0.9 + half) * scale) + "' y='" + n((half - high.Y + 0.9) * scale) + "' width='" + n((high.X - low.X - 1.8) * scale) + "' height='" + n((high.Y - low.Y - 1.8) * scale) + "' fill='" + ground[(int)lot.Kind] + "'/>");
             svg.Append("<rect x='" + n((lot.Middle.X - bh + half) * scale) + "' y='" + n((half - lot.Middle.Y - bh) * scale) + "' width='" + n(2 * bh * scale) + "' height='" + n(2 * bh * scale) + "' fill='" + walls[(int)lot.Kind] + "'/>");
         }
+        foreach (Vec[] line in Yards.Stripes(world)) svg.Append("<line x1='" + n((line[0].X + half) * scale) + "' y1='" + n((half - line[0].Y) * scale) + "' x2='" + n((line[1].X + half) * scale) + "' y2='" + n((half - line[1].Y) * scale) + "' stroke='#f4f1e6' stroke-width='" + n(0.2 * scale) + "'/>");
         int with = 0, places = 0, byAlley = 0, garages = 0;
         foreach (Alley alley in world.Alleys)
         {
@@ -134,6 +135,7 @@ public static class Program
             Vec c = door.Drive[0];
             svg.Append("<circle cx='" + n((c.X + half) * scale) + "' cy='" + n((half - c.Y) * scale) + "' r='3' fill='#e0483f'/>");
         }
+        foreach (Vec[] run in Yards.Hedges(world)) svg.Append("<line x1='" + n((run[0].X + half) * scale) + "' y1='" + n((half - run[0].Y) * scale) + "' x2='" + n((run[1].X + half) * scale) + "' y2='" + n((half - run[1].Y) * scale) + "' stroke='#2f6a2c' stroke-width='" + n(0.8 * scale) + "'/>");
         svg.Append("</svg>");
         System.IO.File.WriteAllText(file, "<html><body style='margin:0'>" + svg + "<p style='font:14px sans-serif'>" + world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a way in (" + byAlley + " of them by alley, " + garages + " with nowhere to stand), with " + places + " places to park. Red dots: where a car leaves the road. Dark grey: alleys. Broken red: the way out of an alley.</p></body></html>");
         Console.WriteLine(world.Doors.Count + " of " + world.Lots.Count + " lots have a door; " + with + " have a way in (" + byAlley + " by alley, " + garages + " with nowhere to stand), with " + places + " places to park.");

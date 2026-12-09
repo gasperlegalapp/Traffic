@@ -9,7 +9,8 @@ namespace Traffic.Lab
     /// Draws the zones: the squares the player has painted, tinted in the zone's color (red for
     /// residential, blue for commercial, yellow for industrial, as they chose), a patch of
     /// ground under each lot, a driveway of concrete from the road to each lot that has one, the
-    /// alleys that the lots deeper in share, and one building standing on every lot.
+    /// alleys that the lots deeper in share, parking bays painted behind the shops, hedges round
+    /// the homes' yards, and one building standing on every lot.
     /// The buildings are Kenney's City Kit models, and others made in code to stand beside them
     /// (Tools/BakeArt/made.py: row houses, towers of homes, gas stations, restaurants, offices,
     /// workshops, factories), all baked into the art file by Tools/BakeArt/bake.py: named for their
@@ -103,6 +104,25 @@ namespace Traffic.Lab
                 if (!drives.Empty) MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
                 if (!alleys.Empty) MeshKit.Spawn("Alleys", alleys.Build(), MeshKit.Lit(MeshKit.Hex(0x8f8f8a), 0.05f), root, false);
             }
+
+            // The yards (Yards, in the simulation, says where): a car park marked out behind each shop, in the same paint as
+            // the roads, lying on the lot's pavement and under any driveway or alley; and a clipped hedge round each home's.
+            var bays = new FlatBuilder();
+            int stripes = 0;
+            foreach (Vec[] line in Yards.Stripes(world))
+            {
+                bays.Line(line, 0.16, 0.03f);
+                stripes++;
+            }
+            if (stripes > 0) MeshKit.Spawn("Parking bays", bays.Build(), MeshKit.Lit(MeshKit.Hex(0xe9e6dc), 0), root, false);
+            var hedges = new CanopyBuilder();
+            int hedge = 0;
+            foreach (Vec[] run in Yards.Hedges(world))
+            {
+                hedges.Hedge(run[0], run[1], 0.42f, 0.3f, 1.15f, hedge % ArtKit.SummerLeaves, hedge * 7 + 5);
+                hedge++;
+            }
+            if (!hedges.Empty) MeshKit.Spawn("Hedges", hedges.Build(), ArtKit.Canopy, root, true);
 
             // The buildings.
             var parent = new GameObject("Buildings").transform;
