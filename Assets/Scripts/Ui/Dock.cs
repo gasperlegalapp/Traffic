@@ -88,6 +88,8 @@ namespace Traffic.Ui
         public static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones" };
         /// <summary>The key that picks up each tool, shown small in the corner of its button so nobody has to be told.</summary>
         public static readonly string[] ToolKeys = { "1", "B", "R", "M", "L", "T", "Z" };
+        /// <summary>The keys printed on the day and night switch and on Drive: whoever owns the keys sets them, as it may the tools' above.</summary>
+        public static string NightKey = "K", DriveKey = "Enter";
         /// <summary>What the zone tool paints: 1 residential, 2 commercial, 3 industrial, 0 to take zoning away.</summary>
         public int Zoning = 1;
         /// <summary>The zone tool's choices in the order its tray shows them, their names and their colors.</summary>
@@ -419,7 +421,7 @@ namespace Traffic.Ui
                         Labeled(s, item, "step", "Step", false, hot, true, ".");
                         break;
                     case DockKind.Night:
-                        Labeled(s, item, Night ? "moon" : "sun", Night ? "Night" : "Day", false, hot, true, "K");
+                        Labeled(s, item, Night ? "moon" : "sun", Night ? "Night" : "Day", false, hot, true, NightKey);
                         break;
                     case DockKind.Shape:
                         if (Shape != item.Index) s.Fill(item.X, item.Y, item.W, item.H, 12, Lift);
@@ -436,13 +438,13 @@ namespace Traffic.Ui
                         s.Fill(item.X, item.Y, item.W, item.H, 16, hot ? GoHot : Go);
                         s.Icon("play", item.X + 22, item.Y + 18, 22, Ink);
                         s.Text("Drive", item.X + 52, item.Y, item.W - 60, item.H, 20, true, 0, Ink);
-                        s.Text("Enter", item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
+                        s.Text(DriveKey, item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
                         break;
                     case DockKind.Build:
                         s.Fill(item.X, item.Y, item.W, item.H, 16, hot ? 0xFF8BF0D6 : Accent);
                         s.Icon("cone", item.X + 20, item.Y + 17, 24, Ink);
                         s.Text("Build", item.X + 52, item.Y, item.W - 60, item.H, 20, true, 0, Ink);
-                        s.Text("Enter", item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
+                        s.Text(DriveKey, item.X, item.Y + 3, item.W - 9, 12, 9, true, 2, 0x990C1A16);
                         break;
                     case DockKind.Road:
                         RoadTile(s, item, Shown(Roads[item.Index]), Road == item.Index, hot);

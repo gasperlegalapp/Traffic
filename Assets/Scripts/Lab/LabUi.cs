@@ -106,7 +106,7 @@ namespace Traffic.Lab
             if (Sim == null) return;
             if (panel == null) BuildStyles();
             Event e = Event.current;
-            float scale = Mathf.Max(1, Screen.height / 950f);
+            float scale = Mathf.Max(1, Screen.height / 950f) * GameSettings.UiScale;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
             float w = Screen.width / scale;
             float h = Screen.height / scale;
@@ -120,17 +120,25 @@ namespace Traffic.Lab
                 GUI.color = Color.white;
             }
 
+            // The title, the lists, the settings and the pause menu take the whole screen: nothing of the game's own is drawn or clicked.
+            if (InMenu)
+            {
+                DrawMenu(w, h, e);
+                return;
+            }
+
             if (showLabels && !building && e.type == EventType.Repaint) DrawTags(scale);
 
-            // A level shows its budget and its routes as well, so its bar is wider.
-            var top = new Rect(12, 12, level != null ? 660 : 430, 54);
-            var lab = new Rect(12, 76, 300, Mathf.Min(building ? (level != null ? 560 : 400) : 900, h - 100));
+            // The panel on the left holds a puzzle's brief, and the controls for traffic while driving. While building
+            // on the player's own map it has nothing to say, and is not there.
+            bool showLab = !(building && level == null);
+            var lab = showLab ? new Rect(12, 76, 300, Mathf.Min(building ? 260 : 900, h - 100)) : new Rect(0, 0, 0, 0);
             float inspectorHeight = Mathf.Min(612, h - 24);
             var inspector = new Rect(w - 300, h - 12 - inspectorHeight, 288, inspectorHeight);
             Car car = Sim.CarById(selected);
 
-            DrawTop(top);
-            DrawLab(lab);
+            Rect top = DrawTop();
+            if (showLab) DrawLab(lab);
             if (car != null) DrawInspector(inspector, car);
 
             // The toolbar along the bottom.
@@ -619,16 +627,15 @@ namespace Traffic.Lab
 
         // ------------------------------------------------------------ panels
 
-        private void DrawTop(Rect r)
+        /// <summary>
+        /// The bar along the top: the game's name, the readouts, and the way to the menu. Each
+        /// readout is measured and given the room it needs, and the bar is as wide as they come
+        /// to. (They were squeezed into a bar of a fixed width, and with one readout more than it
+        /// had room for every word in it wrapped: "I can't read any of it. It's all wonky.")
+        /// </summary>
+        private Rect DrawTop()
         {
-            Card(r);
-            GUILayout.BeginArea(r, panel);
-            GUILayout.BeginHorizontal();
-            GUILayout.BeginVertical(GUILayout.Width(96));
-            GUILayout.Label("T R A F F I C", big);
-            GUILayout.Space(-6);
-            GUILayout.Label(building ? "Road builder" : "Driver Lab", sub);
-            GUILayout.EndVertical();
+            if (statName == null) BuildMenuStyles();
             double v = 0;
             int moving = 0;
             foreach (Car c in Sim.Cars)
@@ -638,27 +645,59 @@ namespace Traffic.Lab
                 moving++;
             }
             int t = (int)Sim.Time;
-            Stat("CARS", Sim.Cars.Count.ToString());
-            // Cars that live on the map: how many are out, of how many there are. And what a step of the traffic costs.
-            if (Sim.Residents.Count > 0) Stat("RESIDENTS", Sim.ResidentsOut + " / " + Sim.Residents.Count + " out");
-            Stat("STEP", stepMs.ToString("0.00") + " ms");
-            Stat("AVG SPEED", (moving > 0 ? Mathf.RoundToInt((float)(v / moving) * Mph) : 0) + " mph");
-            if (world.Entries.Count > 0) Stat("LEFT MAP", Sim.Left.ToString());
-            else Stat("THROUGH", Sim.Passes.ToString());
+            var names = new List<string>();
+            var texts = new List<string>();
+            var colors = new List<Color>();
+            Color plain = MeshKit.Hex(0xe7edf0);
+            System.Action<string, string, Color> stat = (name, text, color) =>
+            {
+                names.Add(name);
+                texts.Add(text);
+                colors.Add(color);
+            };
+            stat("CARS", Sim.Cars.Count.ToString(), plain);
+            // Cars that live on the map: how many are out, of how many there are.
+            if (Sim.Residents.Count > 0) stat("RESIDENTS OUT", Sim.ResidentsOut + " of " + Sim.Residents.Count, plain);
+            stat("AVG SPEED", (moving > 0 ? Mathf.RoundToInt((float)(v / moving) * Mph) : 0) + " mph", plain);
+            if (world.Entries.Count > 0) stat("LEFT MAP", Sim.Left.ToString(), plain);
+            else stat("THROUGH", Sim.Passes.ToString(), plain);
             if (level != null)
             {
-                big.normal.textColor = drawing.Cost() > level.Budget + 0.5 ? Bad : MeshKit.Hex(0xe7edf0);
-                Stat("COST", Money(drawing.Cost()) + " / " + Money(level.Budget));
-                big.normal.textColor = routesJoined < level.RouteCount ? Warn : Accent;
-                Stat("ROUTES", routesJoined + " of " + level.RouteCount);
-                big.normal.textColor = MeshKit.Hex(0xe7edf0);
+                stat("COST", Money(drawing.Cost()) + " / " + Money(level.Budget), drawing.Cost() > level.Budget + 0.5 ? Bad : plain);
+                stat("ROUTES", routesJoined + " of " + level.RouteCount, routesJoined < level.RouteCount ? Warn : Accent);
             }
-            else if (mapIndex == OwnMap) Stat("COST", Money(drawing.Cost()));
-            else if (Sim.CrashesEnabled) Stat("CRASHES", Sim.Crashes.ToString());
-            else Stat("BUMPS", Sim.Bumps.ToString());
-            Stat("CLOCK", t / 60 + ":" + (t % 60).ToString("00"));
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
+            else if (mapIndex == OwnMap) stat("COST", Money(drawing.Cost()), plain);
+            else if (Sim.CrashesEnabled) stat("CRASHES", Sim.Crashes.ToString(), plain);
+            else stat("BUMPS", Sim.Bumps.ToString(), plain);
+            stat("CLOCK", t / 60 + ":" + (t % 60).ToString("00"), plain);
+            // What a step of the traffic costs, for whoever has asked to see it (the settings).
+            if (GameSettings.ShowPerformance) stat("STEP", stepMs.ToString("0.00") + " ms", plain);
+
+            const float pad = 16, gap = 22, menuWide = 70;
+            string title = "TRAFFIC", under = building ? "Road builder" : level != null ? "Puzzle" : mapIndex == OwnMap ? "Your town" : "Test track";
+            float titleWide = Mathf.Max(statValue.CalcSize(new GUIContent(title)).x, statSub.CalcSize(new GUIContent(under)).x);
+            var wide = new float[names.Count];
+            float total = pad + titleWide + gap;
+            for (int i = 0; i < names.Count; i++)
+            {
+                wide[i] = Mathf.Ceil(Mathf.Max(statName.CalcSize(new GUIContent(names[i])).x, statValue.CalcSize(new GUIContent(texts[i])).x));
+                total += wide[i] + gap;
+            }
+            var r = new Rect(12, 12, total + menuWide + pad, 56);
+            Card(r);
+            GUI.Label(new Rect(r.x + pad, r.y + 9, titleWide, 20), title, statValue);
+            GUI.Label(new Rect(r.x + pad, r.y + 29, titleWide, 16), under, statSub);
+            float x = r.x + pad + titleWide + gap;
+            for (int i = 0; i < names.Count; i++)
+            {
+                GUI.Label(new Rect(x, r.y + 10, wide[i], 14), names[i], statName);
+                statValue.normal.textColor = colors[i];
+                GUI.Label(new Rect(x, r.y + 25, wide[i], 22), texts[i], statValue);
+                x += wide[i] + gap;
+            }
+            statValue.normal.textColor = plain;
+            if (GUI.Button(new Rect(x, r.y + 12, menuWide, 32), "Menu", button)) OpenPause();
+            return r;
         }
 
         private void Stat(string name, string text)
@@ -679,32 +718,6 @@ namespace Traffic.Lab
             labScroll = GUILayout.BeginScrollView(labScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
             GUILayout.BeginVertical(GUILayout.Width(r.width - 50));
 
-            GUILayout.Label("MAP", heading);
-            for (int i = 0; i < Maps.All.Length; i++)
-            {
-                if (GUILayout.Button(Maps.All[i].Name, i == mapIndex ? buttonOn : button) && i != mapIndex)
-                {
-                    // Changing map changes what this panel holds, so it waits until the panel has finished drawing.
-                    int pick = i;
-                    later = () =>
-                    {
-                        LoadMap(pick);
-                        Toast(Maps.All[pick].Name + ": " + Maps.All[pick].Blurb + ".");
-                    };
-                }
-            }
-            if (GUILayout.Button("Draw your own", mapIndex == OwnMap ? buttonOn : button) && mapIndex != OwnMap) later = LoadOwnMap;
-            GUILayout.Space(8);
-            GUILayout.Label("PUZZLES", heading);
-            for (int i = 0; i < Levels.All.Length; i++)
-            {
-                bool current = level == Levels.All[i];
-                if (GUILayout.Button((i + 1) + ". " + Levels.All[i].Name, current ? buttonOn : button) && !current)
-                {
-                    int pick = i;
-                    later = () => LoadLevel(pick);
-                }
-            }
             if (level != null)
             {
                 // What the puzzle asks for, and how far along it is.
@@ -719,8 +732,6 @@ namespace Traffic.Lab
             if (building)
             {
                 // While building, the tools are on the toolbar at the bottom and the rest of this panel waits.
-                GUILayout.Space(8);
-                if (level == null) GUILayout.Label("Draw the roads with the toolbar at the bottom of the screen, then press Drive to let the traffic in.", hint);
                 GUILayout.EndVertical();
                 GUILayout.EndScrollView();
                 GUILayout.EndArea();
@@ -1004,6 +1015,12 @@ namespace Traffic.Lab
         // ------------------------------------------------------------ mouse and keyboard
 
         private const KeyCode KeypadEnterKey = KeyCode.KeypadEnter;
+
+        /// <summary>Whether the key just pressed is the one the player has set for something (GameSettings).</summary>
+        private static bool Key(Event e, Act act)
+        {
+            return GameSettings.Is(e.keyCode, act);
+        }
         /// <summary>Keys that are down and have already done their one thing.</summary>
         private readonly System.Collections.Generic.HashSet<KeyCode> down = new System.Collections.Generic.HashSet<KeyCode>();
 
@@ -1100,23 +1117,23 @@ namespace Traffic.Lab
                 case EventType.KeyDown:
                     // A key held down is sent again and again. For the keys that switch something over and back
                     // (the wheel, Drive and Build, the next zone) only the first counts.
-                    if ((e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey || e.keyCode == KeyCode.Z) && !down.Add(e.keyCode)) break;
+                    if ((Key(e, Act.Wheel) || Key(e, Act.Pause) || Key(e, Act.DriveBuild) || Key(e, Act.Zones)) && !down.Add(e.keyCode)) break;
                     if (wheel.Open && e.keyCode != KeyCode.None)
                     {
                         // Any key shuts the wheel; the space bar and Esc do nothing more than that.
                         wheel.Shut();
-                        if (e.keyCode == KeyCode.Space || e.keyCode == KeyCode.Escape) break;
+                        if (Key(e, Act.Wheel) || e.keyCode == KeyCode.Escape) break;
                     }
                     if (!(e.control || e.command || e.alt))
                     {
                         // Keys that move or turn the view work while they are held: see LabApp.MoveView.
-                        if (e.keyCode == KeyCode.W || e.keyCode == KeyCode.A || e.keyCode == KeyCode.S || e.keyCode == KeyCode.D || e.keyCode == KeyCode.Q || e.keyCode == KeyCode.E
+                        if (Key(e, Act.MoveUp) || Key(e, Act.MoveLeft) || Key(e, Act.MoveDown) || Key(e, Act.MoveRight) || Key(e, Act.TurnLeft) || Key(e, Act.TurnRight)
                             || e.keyCode == KeyCode.LeftArrow || e.keyCode == KeyCode.RightArrow || e.keyCode == KeyCode.UpArrow || e.keyCode == KeyCode.DownArrow)
                         {
                             held.Add(e.keyCode);
                             break;
                         }
-                        if (e.keyCode == KeyCode.N || e.keyCode == KeyCode.Home)
+                        if (Key(e, Act.North) || e.keyCode == KeyCode.Home)
                         {
                             FaceNorth();
                             break;
@@ -1124,38 +1141,43 @@ namespace Traffic.Lab
                     }
                     if (building)
                     {
-                        if (e.keyCode == KeyCode.Space && !(e.control || e.command || e.alt))
+                        if (Key(e, Act.Wheel) && !(e.control || e.command || e.alt))
                         {
                             if (!overUi) OpenWheel(pixel, scale);
                             break;
                         }
-                        if (e.keyCode == KeyCode.Escape) StopDrawing();
+                        // Esc lets go of whatever is in hand; with nothing in hand it opens the menu.
+                        if (e.keyCode == KeyCode.Escape)
+                        {
+                            if (pen.Busy || pen.Picked) StopDrawing();
+                            else OpenPause();
+                        }
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);
                         else if (e.keyCode == KeyCode.Y && (e.control || e.command)) Undo(redo, undo);
                         else if (e.control || e.command || e.alt) break;
                         // The number keys pick up the road tool in each shape; letters pick up the other tools.
-                        else if (e.keyCode >= KeyCode.Alpha1 && e.keyCode <= KeyCode.Alpha3)
+                        else if (Key(e, Act.RoadStraight) || Key(e, Act.RoadCurve) || Key(e, Act.RoadRing))
                         {
                             pen.Tool = RoadPen.Road;
-                            pen.Shape = e.keyCode - KeyCode.Alpha1;
+                            pen.Shape = Key(e, Act.RoadStraight) ? 0 : Key(e, Act.RoadCurve) ? 1 : 2;
                         }
-                        else if (e.keyCode == KeyCode.Tab) StepRoad(e.shift ? -1 : 1);
-                        else if (e.keyCode == KeyCode.PageUp) StepHeight(1);
-                        else if (e.keyCode == KeyCode.PageDown) StepHeight(-1);
-                        else if (e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey) later = () => SetBuilding(false);
-                        else if (e.keyCode == KeyCode.Z)
+                        else if (Key(e, Act.NextRoad)) StepRoad(e.shift ? -1 : 1);
+                        else if (Key(e, Act.Higher)) StepHeight(1);
+                        else if (Key(e, Act.Lower)) StepHeight(-1);
+                        else if (Key(e, Act.DriveBuild)) later = () => SetBuilding(false);
+                        else if (Key(e, Act.Zones))
                         {
                             // The zone tool; pressed again, the next zone in the tray's order, and round to the first.
                             if (pen.Tool != RoadPen.Zone) pen.Tool = RoadPen.Zone;
                             else pen.Zoning = pen.Zoning == ZoneKind.Residential ? ZoneKind.Commercial : pen.Zoning == ZoneKind.Commercial ? ZoneKind.Industrial : pen.Zoning == ZoneKind.Industrial ? ZoneKind.None : ZoneKind.Residential;
                         }
-                        else if (e.keyCode == KeyCode.M) pen.Tool = RoadPen.Move;
-                        else if (e.keyCode == KeyCode.L) pen.Tool = RoadPen.Lane;
-                        else if (e.keyCode == KeyCode.T) pen.Tool = RoadPen.Signs;
-                        else if (e.keyCode == KeyCode.K) SetNight(!night);
-                        else if (e.keyCode == KeyCode.R) pen.Tool = RoadPen.Replace;
-                        else if (e.keyCode == KeyCode.B) pen.Tool = RoadPen.Bulldoze;
-                        else if (e.keyCode == KeyCode.G)
+                        else if (Key(e, Act.Move)) pen.Tool = RoadPen.Move;
+                        else if (Key(e, Act.Lanes)) pen.Tool = RoadPen.Lane;
+                        else if (Key(e, Act.Signs)) pen.Tool = RoadPen.Signs;
+                        else if (Key(e, Act.Night)) SetNight(!night);
+                        else if (Key(e, Act.Replace)) pen.Tool = RoadPen.Replace;
+                        else if (Key(e, Act.Bulldoze)) pen.Tool = RoadPen.Bulldoze;
+                        else if (Key(e, Act.Grid))
                         {
                             // Through the grids in turn; simple building has no "off" to stop at.
                             int next = (System.Array.IndexOf(RoadPen.GridFeet, pen.Grid) + 1) % RoadPen.GridFeet.Length;
@@ -1163,24 +1185,29 @@ namespace Traffic.Lab
                             pen.Grid = RoadPen.GridFeet[next];
                         }
                     }
-                    else if ((e.keyCode == KeyCode.Return || e.keyCode == KeypadEnterKey) && Buildable) later = () => SetBuilding(true);
-                    else if (e.keyCode == KeyCode.Space) paused = !paused;
+                    else if (Key(e, Act.DriveBuild) && Buildable) later = () => SetBuilding(true);
+                    else if (Key(e, Act.Pause)) paused = !paused;
                     else if (e.keyCode >= KeyCode.Alpha1 && e.keyCode <= KeyCode.Alpha4 && !(e.control || e.command || e.alt))
                     {
                         // The number keys pick how fast time runs, in the order of the buttons.
                         speed = Speeds[e.keyCode - KeyCode.Alpha1];
                         paused = false;
                     }
-                    else if (e.keyCode == KeyCode.K) SetNight(!night);
-                    else if (e.keyCode == KeyCode.Period)
+                    else if (Key(e, Act.Night)) SetNight(!night);
+                    else if (Key(e, Act.StepOnce))
                     {
                         paused = true;
                         Sim.Step();
                     }
                     else if (e.keyCode == KeyCode.Escape)
                     {
-                        Select(-1);
-                        SelectNode(-1);
+                        // Esc lets go of whatever is picked; with nothing picked it opens the menu.
+                        if (selected >= 0 || selectedNode >= 0)
+                        {
+                            Select(-1);
+                            SelectNode(-1);
+                        }
+                        else OpenPause();
                     }
                     break;
             }

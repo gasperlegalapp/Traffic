@@ -69,8 +69,14 @@ namespace Traffic.Lab
         private void Awake()
         {
             Instance = this;
+            GameSettings.Load();
             SetUpScene();
-            LoadMap(0);
+            ApplyQuality();
+            // The window as it was last asked for, if it ever was; otherwise as the game was started.
+            if (GameSettings.Width > 0) GameSettings.ApplyWindow();
+            ShowKeyCaps();
+            // The game opens on its title, with a town going about its day behind it (see LabMenu.cs).
+            ShowTitle();
         }
 
         /// <summary>Throw away the current map and traffic and start another.</summary>
@@ -455,7 +461,8 @@ namespace Traffic.Lab
         private void FitShadows()
         {
             float toTop = Mathf.Min(tilt + cam.fieldOfView * 0.5f * Mathf.Deg2Rad, 1.4f);
-            float want = Mathf.Clamp(dist * Mathf.Cos(tilt) / Mathf.Cos(toTop) * 1.25f, 120, 3000);
+            // On the highest setting shadows are drawn well beyond what the view needs, so none pops in at its edge.
+            float want = Mathf.Clamp(dist * Mathf.Cos(tilt) / Mathf.Cos(toTop) * (GameSettings.Quality == GameSettings.Epic ? 1.75f : 1.25f), 120, 3000);
             if (shadowReach > 0 && Mathf.Abs(want - shadowReach) < shadowReach * 0.08f) return;
             shadowReach = want;
             QualitySettings.shadowDistance = want;
@@ -776,6 +783,12 @@ namespace Traffic.Lab
             // A level is complete once enough journeys have been made on roads that join every route within the budget.
             if (level != null && !building && stars == 0 && Sim.Arrived >= level.TripsToFinish && routesJoined == level.RouteCount) stars = level.Stars(Sim, drawing.Cost(), world);
             Sim.MaxCars = building ? AmbientCars : 320;
+            if (Backdrop)
+            {
+                // The town behind the title: a little traffic from outside, and no more on the road than flows.
+                Sim.ArrivalsPerMinute = 1;
+                Sim.MaxCars = 90;
+            }
             Sim.StayHome = building;
             Sim.ArrivalDriver = newDriver;
             Sim.ArrivalVariation = variation;
@@ -786,7 +799,9 @@ namespace Traffic.Lab
             Sim.ArrivalBuses = building || level != null ? 0 : busShare;
             Sim.ArrivalCampers = building || level != null ? 0 : camperShare;
 
-            if (building || !paused)
+            // Nothing moves while the pause menu is up, or the settings opened from it.
+            bool frozen = page == Page.Paused || (page == Page.Settings && settingsFrom == Page.Paused);
+            if ((building || !paused) && !frozen)
             {
                 owed += Mathf.Min(Time.unscaledDeltaTime, 0.1f) * (building ? 1 : speed);
                 int steps = 0;
@@ -824,7 +839,9 @@ namespace Traffic.Lab
             UpdateSensorLines();
             ShowGhost();
 
-            MoveView(Mathf.Min(Time.unscaledDeltaTime, 0.1f));
+            // Behind the title the view drifts slowly round the town; in the game the keys move it.
+            if (!InMenu) MoveView(Mathf.Min(Time.unscaledDeltaTime, 0.1f));
+            else if (!frozen) yaw = Mathf.Repeat(yaw + 0.03f * Mathf.Min(Time.unscaledDeltaTime, 0.1f), 2 * Mathf.PI);
             PlaceCamera();
             FitShadows();
         }
@@ -882,12 +899,12 @@ namespace Traffic.Lab
         {
             if (held.Count == 0) return;
             float step = 0.9f * Screen.height * dt, dx = 0, dy = 0, round = 0;
-            if (held.Contains(KeyCode.A) || held.Contains(KeyCode.LeftArrow)) dx += step;
-            if (held.Contains(KeyCode.D) || held.Contains(KeyCode.RightArrow)) dx -= step;
-            if (held.Contains(KeyCode.W) || held.Contains(KeyCode.UpArrow)) dy += step;
-            if (held.Contains(KeyCode.S) || held.Contains(KeyCode.DownArrow)) dy -= step;
-            if (held.Contains(KeyCode.Q)) round -= 1;
-            if (held.Contains(KeyCode.E)) round += 1;
+            if (held.Contains(GameSettings.Key(Act.MoveLeft)) || held.Contains(KeyCode.LeftArrow)) dx += step;
+            if (held.Contains(GameSettings.Key(Act.MoveRight)) || held.Contains(KeyCode.RightArrow)) dx -= step;
+            if (held.Contains(GameSettings.Key(Act.MoveUp)) || held.Contains(KeyCode.UpArrow)) dy += step;
+            if (held.Contains(GameSettings.Key(Act.MoveDown)) || held.Contains(KeyCode.DownArrow)) dy -= step;
+            if (held.Contains(GameSettings.Key(Act.TurnLeft))) round -= 1;
+            if (held.Contains(GameSettings.Key(Act.TurnRight))) round += 1;
             if (dx != 0 || dy != 0) Pan(dx, dy);
             if (round != 0) Swing(round * 1.4f * dt, 0);
         }
