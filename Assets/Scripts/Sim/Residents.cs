@@ -175,11 +175,14 @@ namespace Traffic.Sim
         /// <summary>How many homes have grown a level.</summary>
         public int Grown;
         /// <summary>
-        /// (Three, not two: what a drive would take on empty roads counts no stops, and in a town of stop signs with
-        /// nobody else about a drive already takes 2.1 times that. Measured, drives run at 2.1 to 2.7 times while the
-        /// traffic flows and at 3.2 and up once it jams.)
+        /// (Not two: what a drive would take on empty roads counts no stops, and in a town of stop signs with nobody
+        /// else about a drive already takes 2.1 times that. Measured, drives run at 2.1 to 2.7 times while the traffic
+        /// flows and at 3.2 and up once it jams. It was three, and on a grid of stop signs carrying traffic from outside
+        /// hardly anything grew; the player asked for it to be loosened "so more grows". At four, two to three times as
+        /// many lots grow in such a town within the hour. At four and a half and at five some towns grow more still and
+        /// others grow themselves into a jam and end with less, so it was left at four.)
         /// </summary>
-        public double GrowWhenUnder = 3.0;
+        public double GrowWhenUnder = 4.0;
         /// <summary>The drives (one way) each of a home's cars has to have made before it grows from level 0, and from level 1: there and back once, then twice.</summary>
         public static readonly int[] GrowDrives = { 2, 4 };
         /// <summary>
