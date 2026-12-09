@@ -27,6 +27,14 @@ namespace Traffic.Lab
         private static readonly string[] Prefix = { "", "res/", "com/", "ind/" };
 
         private readonly GameObject builtTint;
+        // Kept for when a home grows while the traffic runs: its building is stood again, and the driveways paved again.
+        private readonly World world;
+        private readonly Transform root;
+        private Transform parent;
+        private GameObject[] buildings;
+        private GameObject drivesObject;
+        private readonly Dictionary<string, List<ArtModel>> shelves = new Dictionary<string, List<ArtModel>>();
+        private readonly Material[][] paints = new Material[ArtKit.RoofSchemes][];
 
         /// <summary>
         /// Whether the squares that have buildings on them show their zone's color too. They do
@@ -40,6 +48,8 @@ namespace Traffic.Lab
 
         public ZoneView(World world, Transform root)
         {
+            this.world = world;
+            this.root = root;
             if (world.ZonedSquares.Count == 0) return;
             float side = (float)EditableMap.ZoneSquare;
 
@@ -91,15 +101,10 @@ namespace Traffic.Lab
             // shade darker, and each stretch is paved once.
             if (world.Doors != null)
             {
-                var drives = new SurfaceBuilder(5);
                 var alleys = new SurfaceBuilder(5);
-                foreach (Door door in world.Doors)
-                {
-                    foreach (Paving strip in door.Strips) Pave(drives, world, strip.Line, strip.Half, strip.Lane, door.Side, 0.045f);
-                }
                 foreach (Alley alley in world.Alleys) Pave(alleys, world, alley.Line, 1.6, alley.Lane, alley.Side, 0.042f);
-                if (!drives.Empty) MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
                 if (!alleys.Empty) MeshKit.Spawn("Alleys", alleys.Build(), MeshKit.Lit(MeshKit.Hex(0x8f8f8a), 0.05f), root, false);
+                PaveDrives();
             }
 
             // The yards (Yards, in the simulation, says where): a car park marked out behind each shop, in the same paint as
@@ -122,43 +127,85 @@ namespace Traffic.Lab
             if (!hedges.Empty) MeshKit.Spawn("Hedges", hedges.Build(), ArtKit.Canopy, root, true);
 
             // The buildings.
-            var parent = new GameObject("Buildings").transform;
+            parent = new GameObject("Buildings").transform;
             parent.SetParent(root, false);
-            var shelves = new Dictionary<string, List<ArtModel>>();
-            var paints = new Material[ArtKit.RoofSchemes][];
-            foreach (Lot lot in world.Lots)
+            buildings = new GameObject[world.Lots.Count];
+            for (int i = 0; i < world.Lots.Count; i++) buildings[i] = Stand(world.Lots[i]);
+        }
+
+        /// <summary>
+        /// A home has grown a level (Simulation.Growth): its new building takes the old one's place,
+        /// and the places its new cars stand in are paved.
+        /// </summary>
+        public void Grow(int lot)
+        {
+            if (buildings == null || lot < 0 || lot >= buildings.Length) return;
+            // The building's shape is shared and kept; only this one's place in the scene goes.
+            if (buildings[lot] != null) Object.Destroy(buildings[lot]);
+            buildings[lot] = Stand(world.Lots[lot]);
+            if (drivesObject != null)
             {
-                string key = Prefix[(int)lot.Kind] + lot.Size + "/";
-                List<ArtModel> models;
-                if (!shelves.TryGetValue(key, out models))
-                {
-                    models = ArtKit.Named(key);
-                    shelves[key] = models;
-                }
-                // As big as its lot gives it, and where Driveways has stood it: back from the road, or to one side, where
-                // that was needed to leave room for cars or to keep it off a road's pavement.
-                float across = (float)lot.Unit;
-                GameObject go;
-                if (models.Count > 0)
-                {
-                    ArtModel model = models[lot.Seed % models.Count];
-                    // A home's roof is one of a few colors, by the lot's own number: the kit's are all the same green.
-                    int roof = lot.Kind == ZoneKind.Residential ? (lot.Seed >> 4) % ArtKit.RoofSchemes : 0;
-                    if (paints[roof] == null) paints[roof] = new[] { ArtKit.Roofed(roof), ArtKit.Roofed(roof) };
-                    go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), paints[roof][0], parent);
-                    go.GetComponent<MeshRenderer>().sharedMaterials = paints[roof];
-                    go.transform.localScale = new Vector3(across, across, across);
-                    go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, 0.04f);
-                }
-                else
-                {
-                    // No art: a plain block in the zone's color, taller on a bigger lot.
-                    float tall = lot.Size == 1 ? 6 : lot.Size == 2 ? 14 : 36;
-                    go = MeshKit.Spawn("Building", MeshKit.Box(across, tall, across * 0.8f), MeshKit.Lit(Color.Lerp(MeshKit.Hex(ZoneColors[(int)lot.Kind]), Color.white, 0.55f), 0.1f), parent);
-                    go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, tall / 2);
-                }
-                go.transform.rotation = MeshKit.Heading(lot.Facing);
+                Object.Destroy(drivesObject.GetComponent<MeshFilter>().sharedMesh);
+                Object.Destroy(drivesObject);
+                drivesObject = null;
             }
+            PaveDrives();
+        }
+
+        /// <summary>
+        /// Each lot's own pavement: the short straight driveways, of which a home has one for each
+        /// car it keeps so far (Driveways.Open), and the way round to a car park.
+        /// </summary>
+        private void PaveDrives()
+        {
+            var drives = new SurfaceBuilder(5);
+            foreach (Door door in world.Doors)
+            {
+                // A home's places are laid for as many cars as it will ever have, one strip to a place: only those in use are paved.
+                bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays;
+                int open = home ? Driveways.Open(world.Lots[door.Lot], door) : door.Strips.Count;
+                for (int k = 0; k < door.Strips.Count && k < open; k++) Pave(drives, world, door.Strips[k].Line, door.Strips[k].Half, door.Strips[k].Lane, door.Side, 0.045f);
+            }
+            if (!drives.Empty) drivesObject = MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
+        }
+
+        /// <summary>Stand a lot's building: the model for its zone, size and level that its own number picks.</summary>
+        private GameObject Stand(Lot lot)
+        {
+            string key = Prefix[(int)lot.Kind] + lot.Size + "/";
+            List<ArtModel> models;
+            if (!shelves.TryGetValue(key, out models))
+            {
+                models = ArtKit.Named(key);
+                shelves[key] = models;
+            }
+            // As big as its lot gives it, and where Driveways has stood it: back from the road, or to one side, where
+            // that was needed to leave room for cars or to keep it off a road's pavement.
+            float across = (float)lot.Unit;
+            GameObject go;
+            int pick = Footprints.Pick(lot.Kind, lot.Size, lot.Level, lot.Seed);
+            if (models.Count > 0 && pick >= 0 && pick < models.Count)
+            {
+                ArtModel model = models[pick];
+                // A house from the kit has its roof in one of a few colors, by the lot's own number: the kit's are all the
+                // same green. (Not the buildings made in code, whose green is their trees and awnings.)
+                bool kit = Footprints.Kit[((int)lot.Kind - 1) * 3 + lot.Size - 1][pick];
+                int roof = lot.Kind == ZoneKind.Residential && kit ? (lot.Seed >> 4) % ArtKit.RoofSchemes : 0;
+                if (paints[roof] == null) paints[roof] = new[] { ArtKit.Roofed(roof), ArtKit.Roofed(roof) };
+                go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), paints[roof][0], parent);
+                go.GetComponent<MeshRenderer>().sharedMaterials = paints[roof];
+                go.transform.localScale = new Vector3(across, across, across);
+                go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, 0.04f);
+            }
+            else
+            {
+                // No art: a plain block in the zone's color, taller on a bigger lot and as it grows.
+                float tall = (lot.Size == 1 ? 6 : lot.Size == 2 ? 14 : 36) * (1 + 0.8f * lot.Level);
+                go = MeshKit.Spawn("Building", MeshKit.Box(across, tall, across * 0.8f), MeshKit.Lit(Color.Lerp(MeshKit.Hex(ZoneColors[(int)lot.Kind]), Color.white, 0.55f), 0.1f), parent);
+                go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, tall / 2);
+            }
+            go.transform.rotation = MeshKit.Heading(lot.Facing);
+            return go;
         }
 
         /// <summary>

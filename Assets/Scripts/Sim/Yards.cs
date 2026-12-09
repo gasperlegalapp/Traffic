@@ -254,9 +254,10 @@ namespace Traffic.Sim
                 double half = lot.Size * Sq / 2, back = half + lot.Deep * Sq;
                 // Up each side from the back corner as far as the back of the house, in whole pieces.
                 double x0, y0, x1, y1;
-                lot.Building(out x0, out y0, out x1, out y1);
-                double house = Math.Max(Math.Max((lot.Middle.X - x0) * -ux, (lot.Middle.X - x1) * -ux), Math.Max((lot.Middle.Y - y0) * -uy, (lot.Middle.Y - y1) * -uy));
-                int side = (int)Math.Floor((back + Math.Min(-house, 0)) / Piece + 1e-6);
+                lot.Envelope(out x0, out y0, out x1, out y1);
+                // How far behind the middle of its square the back of the building is (the back is away from the road).
+                double house = Math.Max(Math.Max((x0 - lot.Middle.X) * -ux, (x1 - lot.Middle.X) * -ux), Math.Max((y0 - lot.Middle.Y) * -uy, (y1 - lot.Middle.Y) * -uy));
+                int side = (int)Math.Floor((back - Math.Max(house, 0)) / Piece + 1e-6);
                 Func<double, double, Vec> at = (a, b) => new Vec(lot.Middle.X + wx * a - ux * b, lot.Middle.Y + wy * a - uy * b);
                 // Along the back.
                 for (int k = 0; k < lot.Size * 6; k++)

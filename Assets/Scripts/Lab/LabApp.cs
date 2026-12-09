@@ -46,6 +46,12 @@ namespace Traffic.Lab
         private int selectedNode = -1;
         private int mapIndex;
         private float arrivals = 6;
+        /// <summary>
+        /// The same on the player's own map, where it starts lower. Six a minute at every way in jams a small town
+        /// solid in ten minutes (320 vehicles, drives at six to eight times what they take on empty roads), and a town
+        /// whose people cannot get about does not grow (Simulation.Growth): at two, most homes build up within the hour.
+        /// </summary>
+        private float ownArrivals = 2;
         private bool follow;
         private DriverParams newDriver = DriverParams.Normal;
         private float variation = 0.3f;
@@ -247,7 +253,11 @@ namespace Traffic.Lab
             StartWorld(drawn);
             // On the player's own map the homes keep cars, which go out to a business and come back (Simulation.Settle).
             // While building they stay parked on their lots (StayHome, set in Update). Not in a puzzle, which is scored on its traffic.
-            if (level == null) Sim.Settle();
+            if (level == null)
+            {
+                Sim.Settle();
+                Sim.OnGrowth = HomeGrew;
+            }
             stars = 0;
             resultShown = false;
             if (level != null)
@@ -298,6 +308,26 @@ namespace Traffic.Lab
         private void StopDrawing()
         {
             pen.Cancel();
+        }
+
+        private bool growthUnsaved;
+        private float saveGrowthAt;
+
+        /// <summary>
+        /// A home has grown a level while the traffic ran. It is written into the drawing, so that
+        /// it is saved and is still so when the roads are next built; its new building is shown;
+        /// and from close in it is heard going up.
+        /// </summary>
+        private void HomeGrew(int lot)
+        {
+            if (world == null || lot < 0 || lot >= world.Lots.Count || drawing == null) return;
+            Lot grown = world.Lots[lot];
+            drawing.SetLevel(grown.I, grown.J, grown.Level);
+            // Saved a few seconds on, not at once: at ten times the pace of time several can grow in a second.
+            if (!growthUnsaved) saveGrowthAt = Time.unscaledTime + 5;
+            growthUnsaved = true;
+            if (roads != null) roads.Grow(lot);
+            if (sound != null) sound.At("pop", grown.Stand.X, grown.Stand.Y, 600, 0.6f, 0.4f);
         }
 
         /// <summary>The drawing has changed: save it and rebuild the roads.</summary>
@@ -801,7 +831,7 @@ namespace Traffic.Lab
 
             // New arrivals at the edge of the map follow the same settings as cars added by hand.
             // While building, only a handful of cars drive around.
-            Sim.ArrivalsPerMinute = building ? 3 : level != null ? level.Arrivals : arrivals;
+            Sim.ArrivalsPerMinute = building ? 3 : level != null ? level.Arrivals : mapIndex == OwnMap ? ownArrivals : arrivals;
             // A level is complete once enough journeys have been made on roads that join every route within the budget.
             if (level != null && !building && stars == 0 && Sim.Arrived >= level.TripsToFinish && routesJoined == level.RouteCount) stars = level.Stars(Sim, drawing.Cost(), world);
             Sim.MaxCars = building ? AmbientCars : 320;
@@ -812,6 +842,13 @@ namespace Traffic.Lab
                 Sim.MaxCars = 90;
             }
             Sim.StayHome = building;
+            // Homes build up while the traffic runs, on the player's own map: see Simulation.Growth.
+            Sim.Growth = !building && level == null && !Backdrop;
+            if (growthUnsaved && Time.unscaledTime > saveGrowthAt)
+            {
+                growthUnsaved = false;
+                SaveDrawing();
+            }
             Sim.ArrivalDriver = newDriver;
             Sim.ArrivalVariation = variation;
             Sim.ArrivalTrucks = truckShare;

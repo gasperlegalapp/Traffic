@@ -57,6 +57,12 @@ namespace Traffic.Lab
         {
             set { if (zones != null) zones.ShowAll = value; }
         }
+        /// <summary>A home has grown a level while the traffic runs: show its new building.</summary>
+        public void Grow(int lot)
+        {
+            if (zones != null) zones.Grow(lot);
+        }
+
         // What changes between day and night: the street lamps and the light they throw, and the signs, which give no light of their own.
         private Material lampLens, lampLight, signWhite, signRed;
         private GameObject lampPools;

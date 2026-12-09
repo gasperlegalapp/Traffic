@@ -103,9 +103,11 @@ namespace Traffic.Tests
             {
                 Assert.AreEqual(Sq / 2, Math.Abs(side[0].X), 1e-6, "on the line at the edge of the lot");
                 Assert.AreEqual(3.5 * Sq, Math.Max(side[0].Y, side[1].Y), 1e-6, "from the back corner");
-                // To the back of the house, which stands 0.3 of a square behind the middle of its own square.
-                Assert.Less(Math.Min(side[0].Y, side[1].Y), 1.3 * Sq + Yards.Piece);
-                Assert.Greater(Math.Min(side[0].Y, side[1].Y), 1.3 * Sq - 1e-6, "not beside the house, where the driveway is");
+                // To the back of the house: of all the ground it will ever cover, as it grows.
+                double x0, y0, x1, y1;
+                world.Lots[0].Envelope(out x0, out y0, out x1, out y1);
+                Assert.Less(Math.Min(side[0].Y, side[1].Y), y1 + Yards.Piece);
+                Assert.Greater(Math.Min(side[0].Y, side[1].Y), y1 - 1e-6, "not beside the house");
             }
 
             // Two homes side by side share the hedge between them, and the hedge along their backs is one.

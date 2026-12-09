@@ -168,7 +168,7 @@ namespace Traffic.Tests
                     if (lot.Kind == ZoneKind.Residential) homes++;
                     if (door.Berths == null) continue;
                     Assert.IsFalse(door.ByAlley, "an alley to a lot that is at the road");
-                    if (lot.Kind == ZoneKind.Residential && door.Places == Driveways.Wanted[1][lot.Size]) homesWithAll++;
+                    if (lot.Kind == ZoneKind.Residential && door.Places >= Driveways.Cars(lot)) homesWithAll++;
                     PathPose on = lane.Path.At(door.S);
                     foreach (Paving strip in door.Strips)
                     {
@@ -212,8 +212,9 @@ namespace Traffic.Tests
                     {
                         foreach (Lot other in world.Lots)
                         {
+                            // As it stands, or as anything it may grow into.
                             double x0, y0, x1, y1;
-                            other.Building(out x0, out y0, out x1, out y1);
+                            other.Envelope(out x0, out y0, out x1, out y1);
                             Assert.IsFalse(q.X > x0 && q.X < x1 && q.Y > y0 && q.Y < y1, "a car parked inside a building");
                         }
                     }
@@ -238,7 +239,7 @@ namespace Traffic.Tests
                         foreach (Lot lot in world.Lots)
                         {
                             double x0, y0, x1, y1;
-                            lot.Building(out x0, out y0, out x1, out y1);
+                            lot.Envelope(out x0, out y0, out x1, out y1);
                             Assert.IsFalse(p.X > x0 - 1.9 && p.X < x1 + 1.9 && p.Y > y0 - 1.9 && p.Y < y1 + 1.9, "a building on a road");
                         }
                     }

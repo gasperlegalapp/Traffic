@@ -391,24 +391,40 @@ def preview(models, path):
 
 FOOTPRINTS = os.path.join(ROOT, "Assets", "Scripts", "Sim", "Footprints.cs")
 
+# How built up each home is: 0 a house, 1 town houses or a low block, 2 flats and towers. A lot starts with a
+# building of level 0 and is given the next as its people get about well (Simulation.Growth). Anything not
+# listed is level 0. Shops and works have one level so far.
+LEVELS = {
+    "res/1/k": 1, "res/1/l": 1, "res/1/m": 2, "res/1/n": 2,
+    "res/2/e": 1, "res/2/f": 1, "res/2/g": 1, "res/2/h": 2, "res/2/i": 2,
+    "res/3/d": 1, "res/3/a": 2, "res/3/c": 2, "res/3/e": 2,
+}
 
-def write_footprints(models):
+
+def write_footprints(models, kit_names):
     """The ground each building covers, for the simulation, which cannot read the art file: it lays
     driveways and parks cars round the buildings, and has to know where their walls are. In the
     order the game finds them in, so that a lot's own number picks the same building in both."""
     kinds = ["", "res", "com", "ind"]
-    lines = []
+    prints, levels, kits = [], [], []
     for kind in (1, 2, 3):
         for size in (1, 2, 3):
             prefix = "%s/%d/" % (kinds[kind], size)
-            rows = []
+            rows, lv, kt = [], [], []
             for m in models:
                 if not m.name.startswith(prefix):
                     continue
                 v = np.array([x[:3] for x in m.verts])
                 rows.append("new[] { %.3f, %.3f, %.3f, %.3f }" % (v[:, 0].min(), v[:, 0].max(), v[:, 2].min(), v[:, 2].max()))
-            lines.append("            // %s%d\n            new[] { %s }," % (kinds[kind], size, ", ".join(rows) if rows else ""))
+                lv.append(str(LEVELS.get(m.name, 0)))
+                kt.append("true" if m.name in kit_names else "false")
+            label = "            // %s%d\n" % (kinds[kind], size)
+            prints.append(label + "            new[] { %s }," % ", ".join(rows))
+            levels.append(label + "            new[] { %s }," % ", ".join(lv))
+            kits.append(label + "            new[] { %s }," % ", ".join(kt))
     text = """// Written by Tools/BakeArt/bake.py from the building models. Do not edit: bake again.
+using System;
+
 namespace Traffic.Sim
 {
     /// <summary>
@@ -418,6 +434,8 @@ namespace Traffic.Sim
     /// driveway beside it or park a car in front of it. The models are listed in the order the
     /// game finds them in, by zone and by the squares their lot is across, so a lot's own number
     /// picks the same one here as it does where the buildings are drawn (ArtFileTests holds the two in step).
+    /// A home has a level: 0 a house, 1 town houses or a low block, 2 flats and towers. A lot is
+    /// given the next as its people get about well (Simulation.Growth), and Pick says which model it has at each.
     /// </summary>
     public static class Footprints
     {
@@ -427,26 +445,90 @@ namespace Traffic.Sim
 %s
         };
 
-        /// <summary>The ground the building on a lot of this zone and size with this number covers. A unit square if there are no models.</summary>
+        /// <summary>The level of each model, in the same order.</summary>
+        public static readonly int[][] Levels =
+        {
+%s
+        };
+
+        /// <summary>Whether each model is one of the kits' own (the rest are made in code).</summary>
+        public static readonly bool[][] Kit =
+        {
+%s
+        };
+
+        private static int Slot(ZoneKind kind, int size)
+        {
+            return ((int)kind - 1) * 3 + Math.Max(1, Math.Min(size, 3)) - 1;
+        }
+
+        /// <summary>The highest level a lot of this zone and size can reach.</summary>
+        public static int Highest(ZoneKind kind, int size)
+        {
+            int most = 0;
+            foreach (int level in Levels[Slot(kind, size)]) most = Math.Max(most, level);
+            return most;
+        }
+
+        /// <summary>
+        /// Which model stands on a lot of this zone and size at this level, by the lot's own number:
+        /// its place among the models of that zone and size, or -1 if there are none. Where no
+        /// model has the level asked for, the nearest below it.
+        /// </summary>
+        public static int Pick(ZoneKind kind, int size, int level, int seed)
+        {
+            int[] levels = Levels[Slot(kind, size)];
+            if (levels.Length == 0) return -1;
+            for (int l = Math.Min(level, Highest(kind, size)); l >= 0; l--)
+            {
+                int count = 0;
+                foreach (int x in levels) if (x == l) count++;
+                if (count == 0) continue;
+                int nth = seed %% count;
+                for (int i = 0; i < levels.Length; i++) if (levels[i] == l && nth-- == 0) return i;
+            }
+            return seed %% levels.Length;
+        }
+
+        /// <summary>The ground the building on a lot covers at one level. A unit square if there are no models.</summary>
+        public static double[] At(ZoneKind kind, int size, int level, int seed)
+        {
+            int pick = Pick(kind, size, level, seed);
+            return pick < 0 ? Plain : All[Slot(kind, size)][pick];
+        }
+
+        /// <summary>
+        /// The ground a lot's building covers at any level it can reach: driveways and parking
+        /// places are laid clear of all of it, so that nothing has to move when the building grows.
+        /// </summary>
         public static double[] Of(ZoneKind kind, int size, int seed)
         {
-            double[][] models = All[((int)kind - 1) * 3 + System.Math.Max(1, System.Math.Min(size, 3)) - 1];
-            return models.Length == 0 ? Plain : models[seed %% models.Length];
+            double[] most = (double[])At(kind, size, 0, seed).Clone();
+            for (int level = 1; level <= Highest(kind, size); level++)
+            {
+                double[] at = At(kind, size, level, seed);
+                most[0] = Math.Min(most[0], at[0]);
+                most[1] = Math.Max(most[1], at[1]);
+                most[2] = Math.Min(most[2], at[2]);
+                most[3] = Math.Max(most[3], at[3]);
+            }
+            return most;
         }
 
         private static readonly double[] Plain = { -0.5, 0.5, -0.5, 0.5 };
     }
 }
-""" % "\n".join(lines)
+""" % ("\n".join(prints), "\n".join(levels), "\n".join(kits))
     with open(FOOTPRINTS, "w", newline="\n") as out:
         out.write(text)
 
 
 def main():
     models = [bake_vehicle(*v) for v in VEHICLES] + [bake_prop(*p) for p in PROPS] + [bake_building(*b) for b in BUILDINGS]
+    kit_names = set(m.name for m in models)
     models += made.build(Model, palette_index)
     write(models)
-    write_footprints(models)
+    write_footprints(models, kit_names)
     print("%d models, %d palette colors, %d bytes" % (len(models), len(palette), os.path.getsize(OUT)))
     for m in models:
         v = np.array([x[:3] for x in m.verts])

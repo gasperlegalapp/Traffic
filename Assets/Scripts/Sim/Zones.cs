@@ -27,6 +27,11 @@ namespace Traffic.Sim
         public int I, J, Size;
         /// <summary>How many more rows of squares the lot has behind its building.</summary>
         public int Deep;
+        /// <summary>
+        /// How built up it is: 0 as it was first built (a house), and for a home 1 (town houses, a
+        /// low block of flats) and 2 (flats, a tower) as its people get about well (Simulation.Growth).
+        /// </summary>
+        public int Level;
         /// <summary>The middle of the square its building stands on.</summary>
         public Vec Middle;
         /// <summary>The way its building's front faces: toward the road that serves it, along the grid.</summary>
@@ -37,21 +42,49 @@ namespace Traffic.Sim
         public bool Fronts = true;
 
         /// <summary>
-        /// Where the building stands and how big it is next to what it would be: the middle of
-        /// its square and 1, unless Driveways has moved it to make room for cars in front of it
-        /// or beside it, or to keep it off a road that reaches over the edge of its square.
+        /// Where the building stands and how big it is next to what it would be, at each level it
+        /// can have: null (the middle of its square, and 1) unless Driveways has moved it to make
+        /// room for cars in front of it or beside it, or to keep it off a road that reaches over
+        /// the edge of its square. Each level's building is placed for itself, since a block of
+        /// flats covers more ground than the house it grew from.
         /// </summary>
-        public Vec Stand;
-        public double Scale = 1;
+        public Vec[] Stands;
+        public double[] Scales;
+
+        /// <summary>Where the building stands as the lot is now.</summary>
+        public Vec Stand => StandAt(Level);
+        public double Scale => ScaleAt(Level);
+
+        public Vec StandAt(int level)
+        {
+            return Stands != null && level >= 0 && level < Stands.Length ? Stands[level] : Middle;
+        }
+
+        public double ScaleAt(int level)
+        {
+            return Scales != null && level >= 0 && level < Scales.Length ? Scales[level] : 1;
+        }
 
         /// <summary>How big across the ground a building of one unit is on this lot.</summary>
-        public double Unit => Size * EditableMap.ZoneSquare * EditableMap.LotFill[(int)Kind, Math.Max(1, Math.Min(Size, 3))] * Scale;
+        public double Unit => UnitAt(Level);
 
-        /// <summary>The ground its building covers: two opposite corners.</summary>
+        public double UnitAt(int level)
+        {
+            return Size * EditableMap.ZoneSquare * EditableMap.LotFill[(int)Kind, Math.Max(1, Math.Min(Size, 3))] * ScaleAt(level);
+        }
+
+        /// <summary>The ground its building covers as it is now: two opposite corners.</summary>
         public void Building(out double x0, out double y0, out double x1, out double y1)
         {
-            double[] fp = Footprints.Of(Kind, Size, Seed);
-            double unit = Unit;
+            Building(Level, out x0, out y0, out x1, out y1);
+        }
+
+        /// <summary>The ground its building covers at one level.</summary>
+        public void Building(int level, out double x0, out double y0, out double x1, out double y1)
+        {
+            double[] fp = Footprints.At(Kind, Size, level, Seed);
+            double unit = UnitAt(level);
+            Vec stand = StandAt(level);
             int q = Quarter;
             double ux = q == 0 ? 1 : q == 2 ? -1 : 0, uy = q == 1 ? 1 : q == 3 ? -1 : 0, wx = -uy, wy = ux;
             x0 = y0 = double.MaxValue;
@@ -60,12 +93,28 @@ namespace Traffic.Sim
             {
                 foreach (double a in new[] { fp[2], fp[3] })
                 {
-                    double x = Stand.X + (ux * t + wx * a) * unit, y = Stand.Y + (uy * t + wy * a) * unit;
+                    double x = stand.X + (ux * t + wx * a) * unit, y = stand.Y + (uy * t + wy * a) * unit;
                     x0 = Math.Min(x0, x);
                     y0 = Math.Min(y0, y);
                     x1 = Math.Max(x1, x);
                     y1 = Math.Max(y1, y);
                 }
+            }
+        }
+
+        /// <summary>All the ground its building covers at any level it can reach: what is kept clear round it does not change when it grows.</summary>
+        public void Envelope(out double x0, out double y0, out double x1, out double y1)
+        {
+            x0 = y0 = double.MaxValue;
+            x1 = y1 = double.MinValue;
+            for (int level = 0; level <= Footprints.Highest(Kind, Size); level++)
+            {
+                double a0, b0, a1, b1;
+                Building(level, out a0, out b0, out a1, out b1);
+                x0 = Math.Min(x0, a0);
+                y0 = Math.Min(y0, b0);
+                x1 = Math.Max(x1, a1);
+                y1 = Math.Max(y1, b1);
             }
         }
 
@@ -538,8 +587,8 @@ namespace Traffic.Sim
                 lot.Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2);
                 lot.Seed = Mix(lot.I, lot.J, lot.Size + 7);
                 lot.Middle = new Vec((lot.I + (lot.Size - 1) / 2.0) * ZoneSquare, (lot.J + (lot.Size - 1) / 2.0) * ZoneSquare);
-                lot.Stand = lot.Middle;
-                lot.Scale = 1;
+                lot.Stands = null;
+                lot.Scales = null;
                 lot.Fronts = false;
                 foreach (long k in Row(lot, -1)) if (!owner.ContainsKey(k)) lot.Fronts = true;
                 Built.Add(lot);
@@ -592,14 +641,34 @@ namespace Traffic.Sim
             return true;
         }
 
-        /// <summary>The lots that are built, as text, for saving: zone, square, size, yard and the way each faces.</summary>
+        /// <summary>
+        /// Say how built up the lot whose building stands on a square has become (see Lot.Level):
+        /// the simulation grows a home while the traffic runs, and the game records it here so
+        /// that it is saved with the drawing and is still so when the roads are next built. False
+        /// if no building stands there.
+        /// </summary>
+        public bool SetLevel(int i, int j, int level)
+        {
+            foreach (Lot lot in Built)
+            {
+                if (lot.I != i || lot.J != j) continue;
+                lot.Level = Math.Max(0, Math.Min(level, Footprints.Highest(lot.Kind, lot.Size)));
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The lots that are built, as text, for saving: zone, square, size, yard, the way each faces, and how built up it is.</summary>
         private string LotsText()
         {
             var sb = new StringBuilder();
             foreach (Lot lot in Built)
             {
                 sb.Append((int)lot.Kind).Append(',').Append(lot.I.ToString(CultureInfo.InvariantCulture)).Append(',').Append(lot.J.ToString(CultureInfo.InvariantCulture)).Append(',')
-                    .Append(lot.Size).Append(',').Append(lot.Deep).Append(',').Append(lot.Quarter).Append(';');
+                    .Append(lot.Size).Append(',').Append(lot.Deep).Append(',').Append(lot.Quarter);
+                // How built up it is, where it has grown: a drawing whose lots have not saves as it did.
+                if (lot.Level > 0) sb.Append(',').Append(lot.Level);
+                sb.Append(';');
             }
             return sb.ToString();
         }
@@ -612,7 +681,8 @@ namespace Traffic.Sim
                 if (f.Length < 6) continue;
                 int kind = int.Parse(f[0], CultureInfo.InvariantCulture), size = int.Parse(f[3], CultureInfo.InvariantCulture), deep = int.Parse(f[4], CultureInfo.InvariantCulture), q = int.Parse(f[5], CultureInfo.InvariantCulture);
                 if (kind < 1 || kind > 3 || size < 1 || size > 3 || deep < 0 || deep > LotDeepest || q < 0 || q > 3) continue;
-                Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
+                int level = f.Length > 6 ? Math.Max(0, Math.Min(int.Parse(f[6], CultureInfo.InvariantCulture), Footprints.Highest((ZoneKind)kind, size))) : 0;
+                Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Level = level, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
             }
         }
 

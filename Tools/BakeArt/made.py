@@ -515,6 +515,120 @@ def court(s):
     ac(s, -7.5, 8.0, h)
 
 
+def walkup(s):
+    """Flats on one square: five floors, two to a floor each with its balcony, the stair in the middle behind glass.
+    What a house grows into at last, once the people in it have been getting about well for a good while."""
+    floors, fh, base = 5, 3.0, 0.5
+    h = base + floors * fh
+    w = block(s, -4.6, 3.4, -5.6, 5.6, 0, h, CREAM, base_h=base)
+    F, B, L, R = w["F"], w["B"], w["L"], w["R"]
+    F.slab(4.3, 6.9, 0, h + 0.8, 0.7, SLATE_PALE, top=ROOF)
+    F.rect(4.9, 6.3, 2.9, h + 0.1, SLATE, 0.75)
+    F.rect(5.03, 6.17, 3.03, h - 0.03, GLASS, 0.8)
+    F.rect(4.95, 6.25, 0, 2.5, DARK, 0.76)
+    F.slab(4.5, 6.7, 2.6, 2.8, 1.8, SLATE)
+    for f in range(floors):
+        v = base + f * fh
+        for a0 in (0.45, 7.35):
+            F.door(a0 + 0.2, 1.3, 2.2, GLASS, v=v + 0.05)
+            F.pane(a0 + 1.9, v + 0.9, 1.1, 1.35)
+            if f > 0:
+                F.balcony(a0, a0 + 3.4, v, 1.2, 1.0, WALL, SLATE)
+        B.panes(v + 0.9, 1.2, 1.4, 4, 0.6, 10.6)
+        L.panes(v + 0.9, 1.2, 1.4, 2)
+        R.panes(v + 0.9, 1.2, 1.4, 2)
+    flat_roof(s, -4.6, 3.4, -5.6, 5.6, h, rim=BRICK)
+    ac(s, -2.6, -3.0, h)
+    s.box(-3.6, -1.4, h, h + 2.2, 0.8, 3.6, SLATE_PALE, top=ROOF)
+    planter(s, 3.7, 4.6, -5.3, -1.7)
+    planter(s, 3.7, 4.6, 1.7, 5.3)
+
+
+def point_block(s):
+    """A slim brick block of flats on one square: six floors of windows in bands, on a glazed ground floor."""
+    floors, fh, ground = 6, 3.0, 3.6
+    top = ground + floors * fh
+    g = block(s, -4.4, 3.6, -5.0, 5.0, 0, ground, WALL_LOW, base_h=0.5, roof=CONCRETE)
+    g["F"].ribbon(0.7, 2.4, 0.8, 9.2, GLASS, SLATE, posts=3)
+    g["F"].door(4.1, 1.8, 2.6, DARK)
+    g["F"].slab(3.2, 6.8, 2.9, 3.15, 2.0, BRICK)
+    t = block(s, -4.4, 3.6, -5.0, 5.0, ground, top, BRICK, base=None)
+    for key in "FB":
+        wall = t[key]
+        wall.slab(-0.08, 1.3, 0, top - ground + 0.9, 0.35, WALL, top=ROOF)
+        wall.slab(8.7, 10.08, 0, top - ground + 0.9, 0.35, WALL, top=ROOF)
+        tower_floors(wall, 0, floors, fh, 1.7, 8.3)
+    for f in range(1, floors):
+        t["F"].balcony(3.2, 6.8, f * fh + 0.1, 1.1, 1.0, WALL, SLATE)
+    tower_floors(t["L"], 0, floors, fh, 1.0, 7.0)
+    tower_floors(t["R"], 0, floors, fh, 1.0, 7.0)
+    flat_roof(s, -4.4, 3.6, -5.0, 5.0, top)
+    s.box(-2.6, 0.2, top, top + 2.6, -1.6, 1.6, SLATE_PALE, top=ROOF)
+    ac(s, 1.8, -3.0, top)
+    bush(s, 4.3, -3.6, 0.5, 0.7, GREEN_DARK)
+    bush(s, 4.3, 3.6, 0.5, 0.7, GREEN_DARK)
+
+
+def midrise(s):
+    """Eight floors of flats on two squares, a balcony to every one, and two stairs behind glass."""
+    floors, fh, base = 8, 3.0, 0.5
+    h = base + floors * fh
+    w = block(s, -6.5, 5.0, -12.0, 12.0, 0, h, SKY, base_h=base)
+    F, B, L, R = w["F"], w["B"], w["L"], w["R"]
+    for a in (6.4, 15.0):
+        F.slab(a - 0.1, a + 2.7, 0, h + 0.9, 0.8, WALL, top=ROOF)
+        F.rect(a + 0.6, a + 2.0, 2.9, h + 0.2, SLATE, 0.85)
+        F.rect(a + 0.73, a + 1.87, 3.03, h + 0.07, GLASS, 0.9)
+        F.rect(a + 0.65, a + 1.95, 0, 2.5, DARK, 0.86)
+    for f in range(floors):
+        v = base + f * fh
+        for a0 in (0.8, 9.6, 18.4):
+            F.door(a0 + 0.3, 1.5, 2.2, GLASS, v=v + 0.05)
+            F.pane(a0 + 2.4, v + 0.9, 1.3, 1.35)
+            if f > 0:
+                F.balcony(a0, a0 + 4.6, v, 1.4, 1.0, WALL, SLATE)
+        B.panes(v + 0.9, 1.3, 1.4, 9, 0.6, 23.4)
+        L.panes(v + 0.9, 1.3, 1.4, 3)
+        R.panes(v + 0.9, 1.3, 1.4, 3)
+    F.awning(6.5, 8.9, base + 2.75, 1.3, 0.45, (AMBER, WALL))
+    F.awning(15.1, 17.5, base + 2.75, 1.3, 0.45, (AMBER, WALL))
+    flat_roof(s, -6.5, 5.0, -12.0, 12.0, h)
+    ac(s, -3.5, -7.0, h)
+    ac(s, -3.5, 7.0, h)
+    s.box(-5.0, -1.8, h, h + 2.6, -1.8, 1.8, SLATE_PALE, top=ROOF)
+    planter(s, 5.3, 6.3, -11.0, -6.0)
+    planter(s, 5.3, 6.3, 6.0, 11.0)
+
+
+def twin_blocks(s):
+    """Two seven-floor blocks of flats on two squares, joined by a stair of glass."""
+    floors, fh, base = 7, 3.0, 0.5
+    h = base + floors * fh
+    for i, (z0, z1, wall) in enumerate(((-13.0, -2.0, CREAM), (2.0, 13.0, SAGE))):
+        w = block(s, -6.0, 5.0, z0, z1, 0, h, wall, base_h=base)
+        F = w["F"]
+        for f in range(floors):
+            v = base + f * fh
+            F.door(1.0, 1.5, 2.2, GLASS, v=v + 0.05)
+            F.pane(3.1, v + 0.9, 1.3, 1.35)
+            F.pane(6.6, v + 0.9, 1.3, 1.35)
+            F.pane(8.9, v + 0.9, 1.3, 1.35)
+            if f > 0:
+                F.balcony(0.6, 4.8, v, 1.4, 1.0, WALL, SLATE)
+            w["B"].panes(v + 0.9, 1.3, 1.4, 4, 0.6, 10.4)
+            w["L" if i else "R"].panes(v + 0.9, 1.3, 1.4, 3)
+        flat_roof(s, -6.0, 5.0, z0, z1, h, rim=BRICK if i else SLATE)
+        ac(s, -3.0, (z0 + z1) / 2, h)
+    link = block(s, -4.0, 3.4, -2.0, 2.0, 0, h + 1.2, SLATE_PALE, base=None)
+    link["F"].rect(0.5, 3.5, 2.9, h + 0.8, SLATE, 0.08)
+    link["F"].rect(0.65, 3.35, 3.05, h + 0.65, GLASS, 0.12)
+    link["F"].door(1.1, 1.8, 2.5, DARK)
+    link["F"].slab(0.4, 3.6, 2.7, 2.9, 1.8, BRICK)
+    link["B"].rect(0.65, 3.35, 3.05, h + 0.65, GLASS, 0.12)
+    planter(s, 5.3, 6.3, -12.0, -7.0)
+    planter(s, 5.3, 6.3, 7.0, 12.0)
+
+
 def tower_floors(wall, y0, floors, fh, a0=None, a1=None, glass=GLASS):
     for f in range(floors):
         wall.ribbon(y0 + f * fh + 0.85, 1.6, a0, a1, glass)
@@ -1356,6 +1470,10 @@ MADE = [
     ("res/2/e", terrace),
     ("res/2/f", apartments),
     ("res/2/g", court),
+    ("res/1/m", walkup),
+    ("res/1/n", point_block),
+    ("res/2/h", midrise),
+    ("res/2/i", twin_blocks),
     ("res/3/c", condo_tower),
     ("res/3/d", slab_tower),
     ("res/3/e", twin_towers),

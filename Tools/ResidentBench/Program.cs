@@ -113,7 +113,10 @@ public static class Program
         int with = 0, places = 0, byAlley = 0, garages = 0, carParks = 0, inWalls = 0, onRoad = 0;
         foreach (Door door in world.Doors)
         {
-            foreach (Paving strip in door.Strips) svg.Append("<polyline points='" + points(strip.Line) + "' fill='none' stroke='" + (door.ByAlley ? "#bdb9a8" : "#cfcdc4") + "' stroke-width='" + n(2 * strip.Half * scale) + "' stroke-linejoin='round'/>");
+            // A home's places are laid for as many cars as it will ever keep; only those it has yet are paved and used.
+            bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays;
+            int paved = home ? Driveways.Open(world.Lots[door.Lot], door) : door.Strips.Count;
+            for (int k = 0; k < door.Strips.Count && k < paved; k++) svg.Append("<polyline points='" + points(door.Strips[k].Line) + "' fill='none' stroke='" + (door.ByAlley ? "#bdb9a8" : "#cfcdc4") + "' stroke-width='" + n(2 * door.Strips[k].Half * scale) + "' stroke-linejoin='round'/>");
         }
         foreach (Lot lot in world.Lots)
         {
@@ -145,8 +148,10 @@ public static class Program
             if (door.Berths[0].Leave != null) svg.Append("<polyline points='" + points(door.Berths[0].Leave) + "' fill='none' stroke='#e0483f' stroke-width='1' stroke-dasharray='4 3'/>");
             if (door.Bays) svg.Append("<polyline points='" + points(door.Berths[0].In) + "' fill='none' stroke='#1d4f9a' stroke-width='1' stroke-dasharray='2 3'/>");
             if (door.Garage) continue;
-            foreach (Berth berth in door.Berths)
+            int open = Driveways.Open(world.Lots[door.Lot], door);
+            for (int which = 0; which < open; which++)
             {
+                Berth berth = door.Berths[which];
                 places++;
                 PathPose p = Driveways.PoseIn(berth, berth.Stop);
                 svg.Append("<rect x='" + n(-2.25 * scale) + "' y='" + n(-0.95 * scale) + "' width='" + n(4.5 * scale) + "' height='" + n(1.9 * scale) + "' rx='2' fill='#2c5fa8' stroke='#dfe6f2' stroke-width='0.6' transform='translate(" + at(p.X, p.Y) + ") rotate(" + n(-p.H * 180 / Math.PI) + ")'/>");

@@ -48,7 +48,26 @@ namespace Traffic.Sim
         /// <summary>A building is made no smaller than this, of what it would be, to make room for parking: sooner than that the lot has none in sight.</summary>
         private const double Smallest = 0.8;
         /// <summary>The places across its front that a lot of each zone wants, by the squares it is across: a home's are its own cars (Simulation keeps as many).</summary>
-        public static readonly int[][] Wanted = { new int[4], new[] { 0, 1, 3, 8 }, new[] { 0, 2, 4, 6 }, new[] { 0, 2, 4, 6 } };
+        public static readonly int[][] Wanted = { new int[4], new[] { 0, 4, 8, 16 }, new[] { 0, 2, 4, 6 }, new[] { 0, 2, 4, 6 } };
+        /// <summary>
+        /// The cars a home keeps, by the squares its lot is across and then by how built up it is
+        /// (Lot.Level): a house has one, the flats it may grow into four. Places are laid across
+        /// its front for as many as it will ever have (Wanted), and only those it has yet are
+        /// used and paved (Open).
+        /// </summary>
+        private static readonly int[][] HomeCars = { new int[3], new[] { 1, 2, 4 }, new[] { 3, 5, 8 }, new[] { 8, 12, 16 } };
+
+        /// <summary>How many cars a home keeps as it stands.</summary>
+        public static int Cars(Lot lot)
+        {
+            return lot.Kind != ZoneKind.Residential ? 0 : HomeCars[Math.Max(1, Math.Min(lot.Size, 3))][Math.Max(0, Math.Min(lot.Level, 2))];
+        }
+
+        /// <summary>How many of a lot's places are in use: all of a business's, and at a home one for each car it keeps.</summary>
+        public static int Open(Lot lot, Door door)
+        {
+            return lot.Kind == ZoneKind.Residential && !door.Garage ? Math.Min(door.Places, Cars(lot)) : door.Places;
+        }
         private const double Sq = EditableMap.ZoneSquare;
         /// <summary>An alley is at most this many squares long, from its lot to where it runs out to the road.</summary>
         private const int Longest = 10;
@@ -312,19 +331,31 @@ namespace Traffic.Sim
                 double half = lot.Size * Sq / 2;
                 double ux, uy, wx, wy;
                 Frame(lot, out ux, out uy, out wx, out wy);
-                double[] fp = Footprints.Of(lot.Kind, lot.Size, lot.Seed);
-                double unit = lot.Size * Sq * EditableMap.LotFill[(int)lot.Kind, Math.Max(1, Math.Min(lot.Size, 3))];
+                double nominal = lot.Size * Sq * EditableMap.LotFill[(int)lot.Kind, Math.Max(1, Math.Min(lot.Size, 3))];
                 double tLo = -half + Math.Max(inset[1], 0.3), tHi = half - Math.Max(Math.Max(inset[0], 0.3), front);
                 double aLo = -half + Math.Max(inset[2], 0.3) + (passage < 0 ? Passage : 0), aHi = half - Math.Max(inset[3], 0.3) - (passage > 0 ? Passage : 0);
-                double k = Math.Min(1, Math.Min((tHi - tLo) / ((fp[1] - fp[0]) * unit), (aHi - aLo) / ((fp[3] - fp[2]) * unit)));
-                if ((passage != 0 || front > 0) && k < Smallest) return false;
-                k = Math.Max(k, 0.3);
-                unit *= k;
-                // As little moved as will do.
-                double t = Math.Max(tLo - fp[0] * unit, Math.Min(0, tHi - fp[1] * unit)), a = Math.Max(aLo - fp[2] * unit, Math.Min(0, aHi - fp[3] * unit));
-                lot.Stand = new Vec(lot.Middle.X + ux * t + wx * a, lot.Middle.Y + uy * t + wy * a);
-                lot.Scale = k;
-                lot.Building(out site.X0, out site.Y0, out site.X1, out site.Y1);
+                // Each level it can have is stood for itself: the flats a house may grow into cover more ground than
+                // the house, and the house is not made small for their sake.
+                int levels = Footprints.Highest(lot.Kind, lot.Size) + 1;
+                var stands = new Vec[levels];
+                var scales = new double[levels];
+                for (int level = 0; level < levels; level++)
+                {
+                    double[] fp = Footprints.At(lot.Kind, lot.Size, level, lot.Seed);
+                    double k = Math.Min(1, Math.Min((tHi - tLo) / ((fp[1] - fp[0]) * nominal), (aHi - aLo) / ((fp[3] - fp[2]) * nominal)));
+                    // (What a lot grows into may be made a little smaller still than what it starts as.)
+                    if ((passage != 0 || front > 0) && k < (level == 0 ? Smallest : Smallest - 0.1)) return false;
+                    k = Math.Max(k, 0.3);
+                    double unit = nominal * k;
+                    // As little moved as will do.
+                    double t = Math.Max(tLo - fp[0] * unit, Math.Min(0, tHi - fp[1] * unit)), a = Math.Max(aLo - fp[2] * unit, Math.Min(0, aHi - fp[3] * unit));
+                    stands[level] = new Vec(lot.Middle.X + ux * t + wx * a, lot.Middle.Y + uy * t + wy * a);
+                    scales[level] = k;
+                }
+                lot.Stands = stands;
+                lot.Scales = scales;
+                // Whatever it becomes, it stands within this.
+                lot.Envelope(out site.X0, out site.Y0, out site.X1, out site.Y1);
                 return true;
             }
 

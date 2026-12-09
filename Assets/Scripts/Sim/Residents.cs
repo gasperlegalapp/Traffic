@@ -159,8 +159,31 @@ namespace Traffic.Sim
 
         /// <summary>How fast a car is going as it turns in at a door, m/s (about 8 mph), and how far to the side of its lane it is then.</summary>
         private const double DoorSpeed = 3.5, DoorAside = Driveways.Aside;
-        /// <summary>The cars a home of one, two and three squares keeps.</summary>
-        private static readonly int[] CarsAtHome = { 0, 1, 3, 8 };
+        /// <summary>
+        /// Homes build up while the traffic runs: off unless asked for (the lab asks, on the player's
+        /// own map, while driving). The player asked for the zones to "build up even more, like the
+        /// apartment buildings", and left the rule to be chosen. It is this: a home is given its
+        /// next level (a house, then town houses, then flats: Lot.Level) once its people have made
+        /// enough drives since the last time (GrowDrives, for each car it keeps) and those drives
+        /// took no more than GrowWhenUnder times what they would on empty roads. So a town whose
+        /// roads work grows, and brings more cars with it; a home on a jammed street stays as it
+        /// is, and looks again when its recent drives are better. OnGrowth is told the lot.
+        /// </summary>
+        public bool Growth;
+        public Action<int> OnGrowth;
+        /// <summary>How many homes have grown a level.</summary>
+        public int Grown;
+        /// <summary>
+        /// (Three, not two: what a drive would take on empty roads counts no stops, and in a town of stop signs with
+        /// nobody else about a drive already takes 2.1 times that. Measured, drives run at 2.1 to 2.7 times while the
+        /// traffic flows and at 3.2 and up once it jams.)
+        /// </summary>
+        public double GrowWhenUnder = 3.0;
+        /// <summary>The drives (one way) each of a home's cars has to have made before it grows from level 0, and from level 1: there and back once, then twice.</summary>
+        public static readonly int[] GrowDrives = { 2, 4 };
+        /// <summary>For each door, its cars, and since it last grew or last looked: the drives they have made, the seconds those took, and would have on empty roads.</summary>
+        private int[] homeCars, homeDrives;
+        private double[] homeSeconds, homeIdeal;
 
         /// <summary>
         /// Give every lot a door on the road that serves it, and every home its cars: each then
@@ -184,30 +207,70 @@ namespace Traffic.Sim
                 placeTaken[i] = new int[Doors[i].Places];
                 for (int k = 0; k < placeTaken[i].Length; k++) placeTaken[i][k] = -1;
             }
+            homeCars = new int[Doors.Count];
+            homeDrives = new int[Doors.Count];
+            homeSeconds = new double[Doors.Count];
+            homeIdeal = new double[Doors.Count];
             for (int i = 0; i < Doors.Count; i++)
             {
                 Lot lot = World.Lots[Doors[i].Lot];
                 if (lot.Kind != ZoneKind.Residential) continue;
-                int cars = (int)Math.Round(CarsAtHome[Math.Max(1, Math.Min(lot.Size, 3))] * carsPerHome);
-                for (int k = 0; k < Math.Max(cars, carsPerHome > 0 ? 1 : 0); k++)
-                {
-                    // They do not all leave at once.
-                    var r = new Resident { Home = i, Id = nextId++, Until = Time + Rng.Next() * HomeStay * 1.5 };
-                    r.HomeSpot = FreePlace(i);
-                    if (r.HomeSpot >= 0 && !Doors[i].Garage) placeTaken[i][r.HomeSpot] = Residents.Count;
-                    Residents.Add(r);
-                    Park(Residents.Count - 1, i, r.HomeSpot, true);
-                }
+                int cars = (int)Math.Round(Driveways.Cars(lot) * carsPerHome);
+                MoveIn(i, Math.Max(cars, carsPerHome > 0 ? 1 : 0));
             }
         }
 
-        /// <summary>The first parking place at a door that nobody has, or -1. A garage always has room.</summary>
+        /// <summary>Give a home more cars, each standing in a place of its own where there is one.</summary>
+        private void MoveIn(int door, int cars)
+        {
+            for (int k = 0; k < cars; k++)
+            {
+                // They do not all leave at once.
+                var r = new Resident { Home = door, Id = nextId++, Until = Time + Rng.Next() * HomeStay * 1.5 };
+                r.HomeSpot = FreePlace(door);
+                if (r.HomeSpot >= 0 && !Doors[door].Garage) placeTaken[door][r.HomeSpot] = Residents.Count;
+                Residents.Add(r);
+                homeCars[door]++;
+                Park(Residents.Count - 1, door, r.HomeSpot, true);
+            }
+        }
+
+        /// <summary>The first parking place at a door that is in use and that nobody has, or -1. A garage always has room.</summary>
         private int FreePlace(int door)
         {
             if (Doors[door].Garage) return 0;
             int[] taken = placeTaken[door];
-            for (int k = 0; k < taken.Length; k++) if (taken[k] < 0) return k;
+            int open = Driveways.Open(World.Lots[Doors[door].Lot], Doors[door]);
+            for (int k = 0; k < open; k++) if (taken[k] < 0) return k;
             return -1;
+        }
+
+        /// <summary>A resident has finished a drive: count it for its home, and when it is one that brings it home, see whether the home grows.</summary>
+        private void Drove(Resident r, bool home)
+        {
+            homeDrives[r.Home]++;
+            homeSeconds[r.Home] += Time - r.Began;
+            homeIdeal[r.Home] += r.Ideal;
+            if (!Growth || !home) return;
+            int door = r.Home;
+            Lot lot = World.Lots[Doors[door].Lot];
+            if (lot.Level >= Footprints.Highest(lot.Kind, lot.Size) || lot.Level >= GrowDrives.Length) return;
+            if (homeDrives[door] < GrowDrives[lot.Level] * homeCars[door]) return;
+            if (homeSeconds[door] > GrowWhenUnder * Math.Max(homeIdeal[door], 1))
+            {
+                // Its people have been held up. Half of that is forgotten, so that what counts is how they get about from now on.
+                homeDrives[door] /= 2;
+                homeSeconds[door] /= 2;
+                homeIdeal[door] /= 2;
+                return;
+            }
+            lot.Level++;
+            homeDrives[door] = 0;
+            homeSeconds[door] = homeIdeal[door] = 0;
+            Grown++;
+            // The people who move in bring their cars.
+            MoveIn(door, Driveways.Cars(lot) - homeCars[door]);
+            if (OnGrowth != null) OnGrowth(Doors[door].Lot);
         }
 
         /// <summary>
@@ -613,6 +676,7 @@ namespace Traffic.Sim
             ResidentIdeal += r.Ideal;
             r.Car = null;
             int at = car.Door, place;
+            Drove(r, r.State == ResidentState.Back);
             if (r.State == ResidentState.Out)
             {
                 r.State = ResidentState.Away;

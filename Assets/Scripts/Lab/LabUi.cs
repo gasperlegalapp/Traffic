@@ -745,7 +745,8 @@ namespace Traffic.Lab
             }
             if (world.Entries.Count > 0)
             {
-                arrivals = Slider("New arrivals per entry lane", arrivals.ToString("0") + " a minute", arrivals, 0, 20);
+                if (mapIndex == OwnMap) ownArrivals = Slider("New arrivals per entry lane", ownArrivals.ToString("0") + " a minute", ownArrivals, 0, 20);
+                else arrivals = Slider("New arrivals per entry lane", arrivals.ToString("0") + " a minute", arrivals, 0, 20);
             }
 
             GUILayout.Space(10);

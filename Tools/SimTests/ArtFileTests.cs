@@ -165,8 +165,33 @@ namespace Traffic.Tests
                         Assert.AreEqual(x1, known[k][1], 0.002, models[k].Name);
                         Assert.AreEqual(z0, known[k][2], 0.002, models[k].Name);
                         Assert.AreEqual(z1, known[k][3], 0.002, models[k].Name);
-                        // And a lot's number picks the same one in both places.
-                        CollectionAssert.AreEqual(known[k], Footprints.Of((ZoneKind)zone, size, k + 7 * models.Count));
+                    }
+                    int[] levels = Footprints.Levels[(zone - 1) * 3 + size - 1];
+                    Assert.AreEqual(models.Count, levels.Length);
+                    // The kits' own models come first in the file, and those made in code after them.
+                    bool[] kit = Footprints.Kit[(zone - 1) * 3 + size - 1];
+                    Assert.AreEqual(models.Count, kit.Length);
+                    Assert.IsTrue(kit[0]);
+                    for (int k = 1; k < kit.Length; k++) Assert.IsFalse(kit[k] && !kit[k - 1], "a kit model after one made in code");
+                    int top = Footprints.Highest((ZoneKind)zone, size);
+                    // Homes come at three levels, with models at each for every size of lot; shops and works at one so far.
+                    Assert.AreEqual(zone == 1 ? 2 : 0, top, zones[zone] + "/" + size);
+                    for (int seed = 0; seed < 40; seed++)
+                    {
+                        double[] all = Footprints.Of((ZoneKind)zone, size, seed);
+                        for (int level = 0; level <= top; level++)
+                        {
+                            // A lot's own number picks a model of the level asked for, and always the same one.
+                            int pick = Footprints.Pick((ZoneKind)zone, size, level, seed);
+                            Assert.AreEqual(level, levels[pick], zones[zone] + "/" + size + " at level " + level);
+                            Assert.AreEqual(pick, Footprints.Pick((ZoneKind)zone, size, level, seed + 7 * models.Count * 60));
+                            // And the ground kept clear for the building holds it at every level, so nothing has to move when it grows.
+                            double[] at = Footprints.At((ZoneKind)zone, size, level, seed);
+                            CollectionAssert.AreEqual(known[pick], at);
+                            Assert.IsTrue(all[0] <= at[0] && all[1] >= at[1] && all[2] <= at[2] && all[3] >= at[3]);
+                        }
+                        // With one level, the choice is as it always was: the lot's number among all the models.
+                        if (top == 0) Assert.AreEqual(seed % models.Count, Footprints.Pick((ZoneKind)zone, size, 0, seed));
                     }
                 }
             }
@@ -179,9 +204,12 @@ namespace Traffic.Tests
             ArtFile file = Load();
             foreach (ArtModel house in file.Models.FindAll(m => m.Name.StartsWith("res/1/") || m.Name.StartsWith("res/2/")))
             {
-                // The kit's houses come first in each list, ten and four of them; the rest are made in code with roofs of their own.
-                char letter = house.Name[house.Name.Length - 1];
-                if (letter > (house.Name.StartsWith("res/1/") ? 'j' : 'd')) continue;
+                // The kit's houses, which are the ones a lot starts with; the rest are made in code, with roofs of their own
+                // (and green only in their trees and awnings, which is why they are left as they are).
+                int size = house.Name[4] - '0';
+                int place = file.Models.FindAll(m => m.Name.StartsWith(house.Name.Substring(0, 6))).IndexOf(house);
+                if (!Footprints.Kit[size - 1][place]) continue;
+                Assert.AreEqual(0, Footprints.Levels[size - 1][place], house.Name + ": a kit house is what a lot starts with");
                 int roof = 0;
                 for (int i = 0; i < house.Count; i++)
                 {
