@@ -125,7 +125,7 @@ namespace Traffic.Lab
             var parent = new GameObject("Buildings").transform;
             parent.SetParent(root, false);
             var shelves = new Dictionary<string, List<ArtModel>>();
-            Material[] paints = null;
+            var paints = new Material[ArtKit.RoofSchemes][];
             foreach (Lot lot in world.Lots)
             {
                 string key = Prefix[(int)lot.Kind] + lot.Size + "/";
@@ -142,9 +142,11 @@ namespace Traffic.Lab
                 if (models.Count > 0)
                 {
                     ArtModel model = models[lot.Seed % models.Count];
-                    if (paints == null) paints = new[] { ArtKit.Shared, ArtKit.Shared };
-                    go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), ArtKit.Shared, parent);
-                    go.GetComponent<MeshRenderer>().sharedMaterials = paints;
+                    // A home's roof is one of a few colors, by the lot's own number: the kit's are all the same green.
+                    int roof = lot.Kind == ZoneKind.Residential ? (lot.Seed >> 4) % ArtKit.RoofSchemes : 0;
+                    if (paints[roof] == null) paints[roof] = new[] { ArtKit.Roofed(roof), ArtKit.Roofed(roof) };
+                    go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), paints[roof][0], parent);
+                    go.GetComponent<MeshRenderer>().sharedMaterials = paints[roof];
                     go.transform.localScale = new Vector3(across, across, across);
                     go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, 0.04f);
                 }

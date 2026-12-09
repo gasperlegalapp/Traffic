@@ -183,8 +183,163 @@ public static class Program
         Console.WriteLine(said);
     }
 
+    private static Vec P(double i, double j)
+    {
+        return new Vec(i * Sq, j * Sq);
+    }
+
+    /// <summary>Roads laid on a map by name of kind, from square to square; a third pair makes it a curve through that point.</summary>
+    private static void Road(EditableMap map, string kind, double i0, double j0, double i1, double j1, double? im = null, double? jm = null)
+    {
+        string refused = map.TryAdd(P(i0, j0), P(i1, j1), RoadType.ById(kind), true, im.HasValue ? P(im.Value, jm.Value) : (Vec?)null);
+        if (refused != null) Console.WriteLine("   (a road was refused: " + refused + ")");
+    }
+
+    /// <summary>Towns of different shapes, as a player might draw them, each zoned all over in bands of homes, shops and works.</summary>
+    private static System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, EditableMap>> Scenes()
+    {
+        var scenes = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, EditableMap>>();
+        Action<string, EditableMap, int, int, int, int> add = (name, map, i0, j0, i1, j1) =>
+        {
+            // Homes in the west, shops in the middle, works in the east.
+            int third = (i1 - i0 + 1) / 3;
+            map.SetZone(i0, j0, i0 + third - 1, j1, ZoneKind.Residential);
+            map.SetZone(i0 + third, j0, i1 - third, j1, ZoneKind.Commercial);
+            map.SetZone(i1 - third + 1, j0, i1, j1, ZoneKind.Industrial);
+            scenes.Add(new System.Collections.Generic.KeyValuePair<string, EditableMap>(name, map));
+        };
+        double k = Math.Sqrt(0.5);
+        {
+            // As in the player's picture: an avenue, a street below it, and a quarter turn joining them, with more streets round.
+            var map = new EditableMap();
+            Road(map, "a4", -16, 6, 18, 6);
+            Road(map, "s2", -16, 0, 2, 0);
+            Road(map, "s2", 2, 0, 8, 6, 2 + 6 * k, 6 - 6 * k);
+            Road(map, "s2", -10, 0, -10, 6);
+            Road(map, "s2", -10, 6, -10, 14);
+            Road(map, "s2", 8, 6, 8, 14);
+            Road(map, "s2", -16, 14, 18, 14);
+            Road(map, "s2", -4, -8, -4, 0);
+            Road(map, "s2", -16, -8, 10, -8);
+            add("A street curving up to an avenue", map, -15, -12, 17, 18);
+        }
+        {
+            // Streets on the slant across a grid.
+            var map = new EditableMap();
+            for (int n = -12; n <= 12; n += 8) { Road(map, "s2", -16, n, 16, n); Road(map, "s2", n, -16, n, 16); }
+            Road(map, "s2", -12, -8, -8, -4);
+            Road(map, "s2", 4, 8, 8, 12);
+            Road(map, "s2", -4, 0, 0, -4);
+            Road(map, "s2", 0, 4, 4, 0);
+            add("Slanted streets across a grid", map, -15, -15, 15, 15);
+        }
+        {
+            // Wide avenues: five lanes with a turning lane, and a median with left-turn lanes, crossing streets.
+            var map = new EditableMap();
+            Road(map, "a4t", -18, 0, 18, 0);
+            Road(map, "a4b", 0, -14, 0, 14);
+            foreach (int n in new[] { -10, 10 }) { Road(map, "s2", n, -14, n, 14); Road(map, "s2", -18, n, 18, n); }
+            add("Wide avenues", map, -17, -13, 17, 13);
+        }
+        {
+            // One-way streets, a pair each way.
+            var map = new EditableMap();
+            Road(map, "s1", -16, -4, 16, -4);
+            Road(map, "s1", 16, 4, -16, 4);
+            Road(map, "s1x2", -8, 12, -8, -12);
+            Road(map, "s1x2", 8, -12, 8, 12);
+            Road(map, "s2", -16, 12, 16, 12);
+            Road(map, "s2", -16, -12, 16, -12);
+            add("One-way streets", map, -15, -11, 15, 11);
+        }
+        {
+            // A roundabout with four streets, and dead ends inside the edge of the map.
+            var map = new EditableMap { Bound = 22 * Sq };
+            Road(map, "s2", -22, 0, 22, 0);
+            Road(map, "s2", 0, -22, 0, 22);
+            string refused = map.TryAddRoundabout(P(0, 0), 2 * Sq, RoadType.ById("s1"), true);
+            if (refused != null) Console.WriteLine("   (no roundabout: " + refused + ")");
+            Road(map, "s2", -12, 0, -12, 10);
+            Road(map, "s2", 12, 0, 12, -10);
+            Road(map, "s2", 0, 12, 10, 12);
+            Road(map, "s2", -12, 10, -4, 10);
+            add("A roundabout, and streets that stop", map, -18, -14, 18, 16);
+        }
+        {
+            // A winding road, and streets off it.
+            var map = new EditableMap();
+            Road(map, "s2", -18, 0, -6, 0, -12, 2.5);
+            Road(map, "s2", -6, 0, 6, 0, 0, -2.5);
+            Road(map, "s2", 6, 0, 18, 0, 12, 2.5);
+            Road(map, "s2", -6, 0, -6, 12);
+            Road(map, "s2", 6, 0, 6, -12);
+            Road(map, "a4", -18, 12, 18, 12);
+            Road(map, "a4", -18, -12, 18, -12);
+            Road(map, "s2", 6, 0, 6, 12);
+            Road(map, "s2", -6, 0, -6, -12);
+            add("A winding street", map, -17, -16, 17, 16);
+        }
+        return scenes;
+    }
+
+    private static string Who(Simulation sim, Car c)
+    {
+        Lane lane = sim.World.Lanes[c.Lane];
+        return c.Vehicle.Kind + (c.Resident >= 0 ? " (a resident, " + (sim.Time - c.Born).ToString("0.0") + " s on the road, door " + (c.Door >= 0 ? "ahead" : "none") + ")" : "") + " at " + c.V.ToString("0.0") + " m/s in a " + lane.Kind + " lane, " + c.S.ToString("0") + " of " + lane.Length.ToString("0") + " m" + (c.ChangingLanes ? ", changing lanes" : "");
+    }
+
+    /// <summary>Draw each scene, run its traffic for ten minutes, and say what went wrong, if anything did.</summary>
+    private static void DrawScenes(string file)
+    {
+        var page = new System.Text.StringBuilder("<html><body style='margin:12px;font:14px sans-serif'>");
+        foreach (var scene in Scenes())
+        {
+            string said, svg = "", ran;
+            try
+            {
+                World world = scene.Value.ToWorld();
+                world.Lots = scene.Value.Lots(world.ZonedSquares);
+                world.Doors = Driveways.Find(world);
+                svg = Draw(world, 3, out said);
+                var sim = new Simulation(world, 11) { ArrivalsPerMinute = 4, MaxCars = 400, HomeStay = 150, AwayStay = 100, ArrivalBuses = 0.02, ArrivalCampers = 0.04 };
+                sim.UseRoutes = true;
+                sim.Settle();
+                if (Environment.GetEnvironmentVariable("BENCH_CRASHES") != null)
+                {
+                    sim.OnAccident = hit => Console.WriteLine("   crash at " + hit.Time.ToString("0") + " s, " + hit.Kind + (hit.Major ? " (wreck)" : "") + ", closing " + hit.ClosingSpeed.ToString("0.0") + " m/s, at " + hit.X.ToString("0") + "," + hit.Y.ToString("0")
+                        + ": " + Who(sim, hit.A) + " and " + Who(sim, hit.B));
+                }
+                double cars = 0;
+                int steps = 30 * 600, most = 0, standing = 0;
+                for (int i = 0; i < steps; i++)
+                {
+                    sim.Step();
+                    cars += sim.Cars.Count;
+                    most = Math.Max(most, sim.Cars.Count);
+                    if (i % 30 == 0) standing += sim.Cars.Count(c => c.V < 0.3);
+                }
+                ran = sim.Residents.Count + " residents made " + sim.ResidentTrips + " drives (" + (sim.ResidentSeconds / Math.Max(sim.ResidentIdeal, 1)).ToString("0.00") + " times the time on empty roads), " + sim.ResidentsLost + " lost; "
+                    + (cars / steps).ToString("0") + " vehicles on the road on average (most " + most + "), " + (standing * 30.0 / Math.Max(cars, 1)).ToString("0.00") + " of them standing; crashes " + sim.Crashes + ".";
+            }
+            catch (Exception e)
+            {
+                said = "FAILED: " + e.Message;
+                ran = e.StackTrace.Split('\n')[0];
+            }
+            Console.WriteLine(scene.Key + ": " + said + " " + ran);
+            page.Append("<h3>" + scene.Key + "</h3><p>" + said + "<br>" + ran + "</p>" + svg);
+        }
+        page.Append("</body></html>");
+        System.IO.File.WriteAllText(file, page.ToString());
+    }
+
     public static void Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "scenes")
+        {
+            DrawScenes(args[1]);
+            return;
+        }
         if (args.Length >= 2 && args[0] == "picture")
         {
             Picture(args[1], args.Length > 2 ? int.Parse(args[2]) : 3);

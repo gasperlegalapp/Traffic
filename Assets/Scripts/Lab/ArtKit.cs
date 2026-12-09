@@ -226,6 +226,38 @@ namespace Traffic.Lab
             }
         }
 
+        private static Material[] roofed;
+
+        /// <summary>How many colors a house's roof comes in.</summary>
+        public static int RoofSchemes => ArtFile.RoofColors.Length;
+
+        /// <summary>
+        /// The material for a house with its roof in another color (ArtFile.RoofColors): the same
+        /// as Shared, but with the kit's roof green painted over in its picture of colors. Houses
+        /// of one scheme share one material.
+        /// </summary>
+        public static Material Roofed(int scheme)
+        {
+            if (scheme <= 0 || scheme >= RoofSchemes || !Ready) return Shared;
+            if (roofed == null) roofed = new Material[RoofSchemes];
+            if (roofed[scheme] != null && roofed[scheme].mainTexture != null) return roofed[scheme];
+            Color32[] pixels = Texture.GetPixels32();
+            for (int i = 0; i < file.PaletteCount; i++)
+            {
+                int to = ArtFile.Reroof(file.Palette[i * 3], file.Palette[i * 3 + 1], file.Palette[i * 3 + 2], scheme);
+                pixels[i] = new Color32((byte)(to >> 16), (byte)(to >> 8), (byte)to, 255);
+            }
+            var picture = new Texture2D(Side, Side, TextureFormat.RGBA32, false);
+            picture.SetPixels32(pixels);
+            picture.filterMode = FilterMode.Point;
+            picture.wrapMode = TextureWrapMode.Clamp;
+            picture.Apply();
+            Material m = MeshKit.Lit(Color.white, 0.25f);
+            m.mainTexture = picture;
+            roofed[scheme] = m;
+            return m;
+        }
+
         /// <summary>A material for one vehicle's paint. Set its color to repaint the vehicle.</summary>
         public static Material NewPaint(Color color)
         {

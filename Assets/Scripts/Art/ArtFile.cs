@@ -39,6 +39,31 @@ namespace Traffic.Art
 
         public int PaletteCount => Palette.Length / 3;
 
+        /// <summary>
+        /// The colors a house's roof can be: the kit's own green (0, left as it is), then
+        /// charcoal, brown, tile red and slate. Every house in the kit has the same green roof,
+        /// and the player asked for "more color schemes for the houses than just green roofs...
+        /// maybe like black roofs".
+        /// </summary>
+        public static readonly int[] RoofColors = { 0, 0x3f4249, 0x7a5038, 0xae5a42, 0x5f7188 };
+
+        /// <summary>Whether a color is the green the kit's roofs are painted in, in any of its shades.</summary>
+        public static bool IsRoof(int r, int g, int b)
+        {
+            return g >= 150 && g > r * 1.7 && g > b * 1.2;
+        }
+
+        /// <summary>A roof color in another scheme: the scheme's color, as light or dark as this shade of the green was.</summary>
+        public static int Reroof(int r, int g, int b, int scheme)
+        {
+            if (scheme <= 0 || scheme >= RoofColors.Length || !IsRoof(r, g, b)) return (r << 16) | (g << 8) | b;
+            // Next to the middle shade of the kit's green.
+            double shade = (r + g + b) / (80.0 + 188 + 130);
+            int to = RoofColors[scheme];
+            int nr = (int)System.Math.Min(255, ((to >> 16) & 255) * shade + 0.5), ng = (int)System.Math.Min(255, ((to >> 8) & 255) * shade + 0.5), nb = (int)System.Math.Min(255, (to & 255) * shade + 0.5);
+            return (nr << 16) | (ng << 8) | nb;
+        }
+
         public static ArtFile Read(byte[] data)
         {
             var file = new ArtFile();

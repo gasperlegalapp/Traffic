@@ -138,6 +138,74 @@ namespace Traffic.Tests
         }
 
         [Test]
+        public void TheSimulationKnowsTheGroundEachBuildingCovers()
+        {
+            // Footprints is written by the bake beside the art file. The simulation parks cars round the buildings by it,
+            // and the game picks a lot's building from the file: the two have to list the same models in the same order.
+            ArtFile file = Load();
+            string[] zones = { "", "res", "com", "ind" };
+            for (int zone = 1; zone <= 3; zone++)
+            {
+                for (int size = 1; size <= 3; size++)
+                {
+                    var models = file.Models.FindAll(m => m.Name.StartsWith(zones[zone] + "/" + size + "/"));
+                    double[][] known = Footprints.All[(zone - 1) * 3 + size - 1];
+                    Assert.AreEqual(models.Count, known.Length, zones[zone] + "/" + size + ": bake the art again (python3 Tools/BakeArt/bake.py)");
+                    for (int k = 0; k < models.Count; k++)
+                    {
+                        double x0 = double.MaxValue, x1 = double.MinValue, z0 = double.MaxValue, z1 = double.MinValue;
+                        for (int i = 0; i < models[k].Count; i++)
+                        {
+                            x0 = Math.Min(x0, models[k].Positions[i * 3]);
+                            x1 = Math.Max(x1, models[k].Positions[i * 3]);
+                            z0 = Math.Min(z0, models[k].Positions[i * 3 + 2]);
+                            z1 = Math.Max(z1, models[k].Positions[i * 3 + 2]);
+                        }
+                        Assert.AreEqual(x0, known[k][0], 0.002, models[k].Name);
+                        Assert.AreEqual(x1, known[k][1], 0.002, models[k].Name);
+                        Assert.AreEqual(z0, known[k][2], 0.002, models[k].Name);
+                        Assert.AreEqual(z1, known[k][3], 0.002, models[k].Name);
+                        // And a lot's number picks the same one in both places.
+                        CollectionAssert.AreEqual(known[k], Footprints.Of((ZoneKind)zone, size, k + 7 * models.Count));
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void HousesHaveRoofsThatCanBeAnotherColor()
+        {
+            // Every house in the kit has the same green roof, and the player asked for others ("maybe like black roofs").
+            ArtFile file = Load();
+            foreach (ArtModel house in file.Models.FindAll(m => m.Name.StartsWith("res/1/") || m.Name.StartsWith("res/2/")))
+            {
+                // The kit's houses come first in each list, ten and four of them; the rest are made in code with roofs of their own.
+                char letter = house.Name[house.Name.Length - 1];
+                if (letter > (house.Name.StartsWith("res/1/") ? 'j' : 'd')) continue;
+                int roof = 0;
+                for (int i = 0; i < house.Count; i++)
+                {
+                    int slot = house.Slots[i];
+                    if (slot < file.PaletteCount && ArtFile.IsRoof(file.Palette[slot * 3], file.Palette[slot * 3 + 1], file.Palette[slot * 3 + 2])) roof++;
+                }
+                Assert.Greater(roof, 30, house.Name + " has no roof to repaint");
+            }
+            // The green becomes the scheme's color, lighter or darker as the shade of green was; nothing else changes.
+            Assert.AreEqual(5, ArtFile.RoofColors.Length);
+            for (int scheme = 1; scheme < ArtFile.RoofColors.Length; scheme++)
+            {
+                int light = ArtFile.Reroof(84, 192, 132, scheme), dark = ArtFile.Reroof(72, 180, 126, scheme);
+                Assert.AreNotEqual((84 << 16) | (192 << 8) | 132, light);
+                Assert.Greater(((light >> 16) & 255) + ((light >> 8) & 255) + (light & 255), ((dark >> 16) & 255) + ((dark >> 8) & 255) + (dark & 255));
+                Assert.Less(Math.Abs(((light >> 8) & 255) - ((ArtFile.RoofColors[scheme] >> 8) & 255)), 12, "close to the scheme's own color");
+                // Walls, glass and trim are left alone.
+                Assert.AreEqual((234 << 16) | (234 << 8) | 240, ArtFile.Reroof(234, 234, 240, scheme));
+                Assert.AreEqual((90 << 16) | (96 << 8) | 120, ArtFile.Reroof(90, 96, 120, scheme));
+            }
+            Assert.AreEqual((84 << 16) | (192 << 8) | 132, ArtFile.Reroof(84, 192, 132, 0), "the first scheme is the kit's own green");
+        }
+
+        [Test]
         public void TheKindsOfBuildingNoKitHasAreMade()
         {
             // Tools/BakeArt/made.py: homes in rows and towers, gas stations, places to eat, offices, workshops and factories.
