@@ -365,6 +365,7 @@ namespace Traffic.Lab
         /// <summary>Open the wheel at a place on the screen (in pixels), unless that is over a panel.</summary>
         private void OpenWheel(Vector2 pixel, float scale)
         {
+            sound.Ui("wheel");
             Vec p;
             if (!building || !GroundAt(pixel, out p)) return;
             wheelAt = p;
@@ -439,6 +440,7 @@ namespace Traffic.Lab
         /// <summary>Something on the toolbar was clicked.</summary>
         private void DockClick(DockItem item)
         {
+            sound.Ui("click", 0.7f);
             switch (item.Kind)
             {
                 case DockKind.Tool:
@@ -696,7 +698,11 @@ namespace Traffic.Lab
                 x += wide[i] + gap;
             }
             statValue.normal.textColor = plain;
-            if (GUI.Button(new Rect(x, r.y + 12, menuWide, 32), "Menu", button)) OpenPause();
+            if (GUI.Button(new Rect(x, r.y + 12, menuWide, 32), "Menu", button))
+            {
+                sound.Ui("menu");
+                OpenPause();
+            }
             return r;
         }
 

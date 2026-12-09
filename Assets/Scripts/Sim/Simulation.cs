@@ -172,6 +172,8 @@ namespace Traffic.Sim
         public bool Parked;
         /// <summary>Dropping back to get in behind someone in the lane this driver needs: no faster than this, until then (Simulation.DropBack).</summary>
         public double TuckV, TuckUntil;
+        /// <summary>When this driver may next sound the horn, and when the tires may next be heard: neither goes on and on.</summary>
+        public double NextHorn, NextChirp;
         /// <summary>Position on the lane centerline (ignores the sideways offset).</summary>
         public double Cx, Cy;
         /// <summary>
@@ -225,8 +227,45 @@ namespace Traffic.Sim
         public double S;
     }
 
+    /// <summary>The kinds of thing that happen in the traffic and might be heard.</summary>
+    public enum NoiseKind
+    {
+        /// <summary>A driver who has just been cut off sounds the horn, briefly.</summary>
+        Horn,
+        /// <summary>A driver stuck behind somebody slow leans on it.</summary>
+        HornLong,
+        /// <summary>Tires, under hard braking at speed.</summary>
+        Chirp,
+        /// <summary>A school bus pulling up at a stop.</summary>
+        BusStop,
+        /// <summary>A resident's car starting up on its lot.</summary>
+        EngineStart,
+        /// <summary>A resident's car beginning to back out.</summary>
+        BackingUp,
+    }
+
+    /// <summary>Something that happened in the traffic and might be heard, and where.</summary>
+    public struct Noise
+    {
+        public NoiseKind Kind;
+        public double X, Y;
+    }
+
     public sealed partial class Simulation
     {
+        /// <summary>
+        /// When true, the things that might be heard are listed in Noises as they happen, for
+        /// whoever makes the sounds to play and clear. Off unless asked for. Listing them throws
+        /// no dice and changes nothing in the traffic, so a run is the same with it on or off.
+        /// </summary>
+        public bool Noisy;
+        public readonly List<Noise> Noises = new List<Noise>();
+
+        private void Heard(NoiseKind kind, double x, double y)
+        {
+            if (Noises.Count < 64) Noises.Add(new Noise { Kind = kind, X = x, Y = y });
+        }
+
         /// <summary>Length of one simulation step in seconds. The sim always advances in these steps.</summary>
         public const double Dt = 1.0 / 30;
         public const int ObsN = 64;
@@ -1120,6 +1159,7 @@ namespace Traffic.Sim
                         if (to < 1.5 && car.V < 0.3 && !car.ChangingLanes)
                         {
                             car.Loading = true;
+                            if (Noisy) Heard(NoiseKind.BusStop, car.X, car.Y);
                             car.LoadUntil = Time + 8 + 5 * Rng.Next();
                         }
                     }
@@ -1208,6 +1248,12 @@ namespace Traffic.Sim
             // Startled by a cut-in: brake harder than needed for a moment.
             if (car.StartleAt > 0 && Time >= car.StartleAt)
             {
+                // Cut off, and has just seen it: a short blast of the horn from the readier with it.
+                if (Noisy && Time >= car.NextHorn && drv.Aggression > 0.3)
+                {
+                    Heard(NoiseKind.Horn, car.X, car.Y);
+                    car.NextHorn = Time + 10;
+                }
                 car.StartleUntil = Time + 0.5 + d.Nerves;
                 car.StartleAt = 0;
             }
@@ -1844,6 +1890,12 @@ namespace Traffic.Sim
                     bool heldUp = ahead != null && !ahead.Car.Crashed && Lanes[ahead.Car.Lane].Kind == LaneKind.Road && ahead.Gap < Math.Max(12, car.V * 2.5) && ahead.Car.V0 < car.V0 - 0.8;
                     if (!heldUp) car.HeldUpSince = -1;
                     else if (car.HeldUpSince < 0) car.HeldUpSince = Time;
+                    // Stuck behind somebody slow for a good while: the less patient lean on the horn, once in a long while.
+                    else if (Noisy && Time >= car.NextHorn && car.Drv.Aggression > 0.45 && Time - car.HeldUpSince > 5 + 8 * (1 - car.Drv.Aggression))
+                    {
+                        Heard(NoiseKind.HornLong, car.X, car.Y);
+                        car.NextHorn = Time + 25;
+                    }
                     waiting = heldUp && Time - car.HeldUpSince < PassingPatience;
                 }
                 else car.HeldUpSince = -1;
@@ -2060,6 +2112,11 @@ namespace Traffic.Sim
                     continue;
                 }
                 car.A = car.ANext;
+                if (Noisy && car.A < -5.5 && car.V > 7 && Time >= car.NextChirp)
+                {
+                    Heard(NoiseKind.Chirp, car.X, car.Y);
+                    car.NextChirp = Time + 4;
+                }
                 car.V = Math.Max(0, car.V + car.A * Dt);
                 if (!CrashesEnabled && car.Gap < 0.3 && car.V > car.LeadV)
                 {

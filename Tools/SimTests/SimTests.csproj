@@ -18,6 +18,7 @@
     <Compile Include="RandomPlayerTests.cs" />
     <Compile Include="WheelTests.cs" />
     <Compile Include="SmoothRoadTests.cs" />
+    <Compile Include="SoundTests.cs" />
     <Compile Include="../UiPreview/Audit.cs" />
   </ItemGroup>
   <ItemGroup>

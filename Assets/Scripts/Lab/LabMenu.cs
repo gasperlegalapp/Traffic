@@ -28,6 +28,7 @@ namespace Traffic.Lab
         private List<Vector2Int> sizes;
         private int sizeIndex = -1;
         private float pendingUi = -1;
+        private bool effectsMoved;
         /// <summary>The kind of window picked on the settings page, which Apply puts in force with the size.</summary>
         private int pendingWindow;
         private GUIStyle titleStyle, taglineStyle, menuButton, menuButtonMain, menuTitle, menuNote, rowLabel, rowCenter, keyButton, keyButtonOn, statName, statValue, statSub;
@@ -216,6 +217,7 @@ namespace Traffic.Lab
             {
                 if (GUI.Button(new Rect((w - width) / 2, y + i * (tall + gap), width, tall), names[i], i == main ? menuButtonMain : menuButton)) pressed = i;
             }
+            if (pressed >= 0) sound.Ui("menu");
             return pressed;
         }
 
@@ -308,7 +310,11 @@ namespace Traffic.Lab
             GUILayout.Label(name, rowLabel, GUILayout.Width(190), GUILayout.Height(34));
             for (int i = 0; i < options.Length; i++)
             {
-                if (GUILayout.Button(options[i], i == chosen ? keyButtonOn : keyButton, GUILayout.Height(32), GUILayout.MinWidth(74))) chosen = i;
+                if (GUILayout.Button(options[i], i == chosen ? keyButtonOn : keyButton, GUILayout.Height(32), GUILayout.MinWidth(74)) && i != chosen)
+                {
+                    chosen = i;
+                    sound.Ui("click");
+                }
             }
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
@@ -344,6 +350,7 @@ namespace Traffic.Lab
                 if (GUI.Button(new Rect(tabsLeft + i * (tabWide + 8), card.y + 66, tabWide, 36), tabs[i], i == settingsTab ? keyButtonOn : keyButton) && i != settingsTab)
                 {
                     int pick = i;
+                    sound.Ui("click");
                     later = () =>
                     {
                         settingsTab = pick;
@@ -358,7 +365,11 @@ namespace Traffic.Lab
             else if (settingsTab == 1) SoundSettings();
             else ControlSettings(inside);
             GUILayout.EndArea();
-            if (GUI.Button(new Rect(card.x + (card.width - 220) / 2, card.yMax - 58, 220, 44), "Back", menuButton)) later = LeaveSettings;
+            if (GUI.Button(new Rect(card.x + (card.width - 220) / 2, card.yMax - 58, 220, 44), "Back", menuButton))
+            {
+                sound.Ui("menu");
+                later = LeaveSettings;
+            }
         }
 
         private void DisplaySettings()
@@ -432,10 +443,18 @@ namespace Traffic.Lab
         {
             GameSettings.Master = Volume("Volume", GameSettings.Master);
             GameSettings.Music = Volume("Music", GameSettings.Music);
-            GameSettings.Effects = Volume("Sound effects", GameSettings.Effects);
+            float effects = Volume("Sound effects", GameSettings.Effects);
+            // A sound to judge it by, as the slider is let go.
+            if (Mathf.Abs(effects - GameSettings.Effects) > 0.001f) effectsMoved = true;
+            GameSettings.Effects = effects;
+            if (effectsMoved && GUIUtility.hotControl == 0)
+            {
+                effectsMoved = false;
+                sound.Ui("lay");
+            }
             AudioListener.volume = Mathf.Clamp01(GameSettings.Master);
             GUILayout.Space(6);
-            GUILayout.Label("There is no music or sound in the game yet. These are remembered, and will be what you hear once there is.", menuNote);
+            GUILayout.Label("Horns, tires, a car backing out and the like are heard only with the view close to where they happen, and louder the closer it is. From high above the map there is only the music, and birds or crickets.", menuNote);
             GUILayout.Space(6);
             GUILayout.Label("Sound comes out of whatever Windows has set as its output; the game has no choice of its own to offer there.", menuNote);
         }

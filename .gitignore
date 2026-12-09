@@ -19,6 +19,7 @@ obj/
 !Tools/UiPreview/UiPreview.csproj
 !Tools/MapPreview/MapPreview.csproj
 !Tools/ResidentBench/ResidentBench.csproj
+!Tools/SoundPreview/SoundPreview.csproj
 .vs/
 
 # Python

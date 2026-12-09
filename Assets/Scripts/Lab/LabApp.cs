@@ -71,6 +71,9 @@ namespace Traffic.Lab
             Instance = this;
             GameSettings.Load();
             SetUpScene();
+            // Something has to be listening, and a scene with no camera of its own (the built game's) has nobody.
+            if (cam.GetComponent<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
+            sound = new SoundBoard(transform);
             ApplyQuality();
             // The window as it was last asked for, if it ever was; otherwise as the game was started.
             if (GameSettings.Width > 0) GameSettings.ApplyWindow();
@@ -111,7 +114,10 @@ namespace Traffic.Lab
                 string kind = accident.Kind == CrashKind.RearEnd ? "Rear-end crash" : accident.Kind == CrashKind.Sideswipe ? "Sideswipe" : accident.Kind == CrashKind.HeadOn ? "Head-on crash" : "Broadside crash";
                 int mph = Mathf.RoundToInt((float)accident.ClosingSpeed * Mph);
                 Toast(accident.Major ? kind + " at " + mph + " mph. The road is blocked until the wrecks are towed." : kind + " at " + mph + " mph, a fender bender. They will move on shortly.");
+                // A wreck carries further than a horn does, but not to a view of the whole map.
+                if (sound != null) sound.At(accident.Major ? "crash" : "bump", accident.X, accident.Y, accident.Major ? 1100 : 800, 1, 0.25f);
             };
+            Sim.Noisy = true;
             roads = new RoadView(world, transform);
             carViews = new CarViews(transform);
             roads.Night = carViews.Night = Mathf.SmoothStep(0, 1, dusk);
@@ -236,6 +242,8 @@ namespace Traffic.Lab
             drawn.Lots = drawing.Lots(drawn.ZonedSquares);
             // Where each lot meets its road, and its driveway: for paving, and for the residents' cars once Drive starts.
             drawn.Doors = Driveways.Find(drawn);
+            // Buildings that were not there before the change: they are heard going up.
+            if (keepCars && building && world != null && drawn.Lots.Count > world.Lots.Count) sound.Ui("pop");
             StartWorld(drawn);
             // On the player's own map the homes keep cars, which go out to a business and come back (Simulation.Settle).
             // While building they stay parked on their lots (StayHome, set in Update). Not in a puzzle, which is scored on its traffic.
@@ -305,6 +313,7 @@ namespace Traffic.Lab
         private void Undo(List<string> from, List<string> to)
         {
             if (!building || from.Count == 0) return;
+            sound.Ui(from == undo ? "undo" : "redo");
             to.Add(drawing.Serialize());
             // The saved copy holds the roads only: the edge of the map and a level's named places carry over.
             drawing = EditableMap.Parse(from[from.Count - 1], drawing);
@@ -326,6 +335,7 @@ namespace Traffic.Lab
             paused = false;
             StopDrawing();
             RebuildDrawing(false);
+            sound.Ui(on ? "build" : "drive");
             if (on) return;
             if (level != null && routesJoined < level.RouteCount) Toast("Not every route is joined up yet: nothing can get from " + routeMissing + ".");
             else if (level != null && drawing.Cost() > level.Budget + 0.5) Toast("These roads cost more than the budget, so the level will not count as solved.");
@@ -354,8 +364,15 @@ namespace Traffic.Lab
             if (!GroundAt(pixel, out p)) return;
             string before = drawing.Serialize();
             string refused;
+            int tool = pen.Tool;
+            bool wide = pen.Type != null && (pen.Type.Group != RoadType.Street || pen.Type.Forward + pen.Type.Backward >= 4);
             bool changed = pen.Click(p, out refused);
             if (refused != null) Toast(refused);
+            // What the click did is heard: a road laid, something knocked down, or that it cannot be done. A click that
+            // only starts something, or picks something, is a tick.
+            if (refused != null) sound.Ui("no");
+            else if (!changed) sound.Ui("snap");
+            else sound.Ui(tool == RoadPen.Bulldoze ? "bulldoze" : tool == RoadPen.Road || tool == RoadPen.Replace ? (wide ? "layBig" : "lay") : "click");
             if (changed) DrawingChanged(before);
         }
 
@@ -386,8 +403,11 @@ namespace Traffic.Lab
         {
             string before = drawing.Serialize();
             string refused;
+            int tool = pen.Tool;
             bool changed = pen.Release(out refused);
             if (refused != null) Toast(refused);
+            if (refused != null) sound.Ui("no");
+            else if (changed) sound.Ui(tool == RoadPen.Zone ? "zone" : tool == RoadPen.Lane ? "lay" : "snap");
             if (changed) DrawingChanged(before);
         }
 
@@ -399,6 +419,7 @@ namespace Traffic.Lab
             bool changed = act == LaneAct.Add ? pen.AddLane(out refused) : act == LaneAct.Remove ? pen.RemoveLane(out refused)
                 : act == LaneAct.Middle ? pen.AddMiddleLane(out refused) : act == LaneAct.Reverse ? pen.ReverseLane(out refused) : pen.ToggleTurn(act - LaneAct.Left, out refused);
             if (refused != null) Toast(refused);
+            sound.Ui(refused != null ? "no" : changed && (act == LaneAct.Add || act == LaneAct.Middle) ? "lay" : "click");
             if (changed) DrawingChanged(before);
         }
 
@@ -411,6 +432,7 @@ namespace Traffic.Lab
                 : act == SignAct.UsualSpeed ? pen.UsualSpeed(out refused)
                 : pen.StepSpeed(act == SignAct.Faster ? 1 : -1, out refused);
             if (refused != null) Toast(refused);
+            sound.Ui(refused != null ? "no" : "click");
             if (changed) DrawingChanged(before);
         }
 
@@ -821,6 +843,7 @@ namespace Traffic.Lab
                 }
                 if (owed > Simulation.Dt) owed = 0;
             }
+            HearTheTraffic(frozen);
 
             Car car = Sim.CarById(selected);
             if (car == null && selected >= 0) Select(-1);
@@ -844,6 +867,48 @@ namespace Traffic.Lab
             else if (!frozen) yaw = Mathf.Repeat(yaw + 0.03f * Mathf.Min(Time.unscaledDeltaTime, 0.1f), 2 * Mathf.PI);
             PlaceCamera();
             FitShadows();
+        }
+
+        // ------------------------------------------------------------ sound
+
+        private SoundBoard sound;
+        private int lastLabels, lastTool = -1;
+
+        /// <summary>
+        /// Play what the traffic did in the steps just taken, and keep the sounds that go on all
+        /// the time in step with the view: the hum by how much is moving in what it shows.
+        /// </summary>
+        private void HearTheTraffic(bool frozen)
+        {
+            foreach (Noise noise in Sim.Noises)
+            {
+                switch (noise.Kind)
+                {
+                    case NoiseKind.Horn: sound.At("horn", noise.X, noise.Y, 520, 0.8f, 1.2f); break;
+                    case NoiseKind.HornLong: sound.At("hornLong", noise.X, noise.Y, 520, 0.75f, 2.5f); break;
+                    case NoiseKind.Chirp: sound.At("chirp", noise.X, noise.Y, 480, 0.8f, 0.6f); break;
+                    case NoiseKind.BusStop: sound.At("air", noise.X, noise.Y, 420, 0.8f, 1.5f); break;
+                    // A car on its lot is a small thing: heard only from close in.
+                    case NoiseKind.EngineStart: sound.At("start", noise.X, noise.Y, 300, 0.7f, 0.8f); break;
+                    case NoiseKind.BackingUp: sound.At("beeper", noise.X, noise.Y, 300, 0.55f, 2.5f, 0.9f); break;
+                }
+            }
+            Sim.Noises.Clear();
+            // How much is moving within what the view shows.
+            float reach = 0.5f * dist + 25, moving = 0;
+            foreach (Car c in Sim.Cars)
+            {
+                float dx = (float)c.X - target.x, dz = (float)c.Y - target.z;
+                if (dx * dx + dz * dz < reach * reach) moving += Mathf.Clamp01((float)c.V / 9);
+            }
+            sound.Frame(target, dist, yaw, 1 - Mathf.Exp(-moving / 14), dusk, InMenu ? 0 : building ? 1 : 2, frozen, Mathf.Min(Time.unscaledDeltaTime, 0.1f));
+            // The road in hand coming to cross another: a tick as the new intersection shows.
+            int labels = building && !InMenu ? pen.Ghost.Labels.Count : 0;
+            if (labels > lastLabels) sound.Ui("snap");
+            lastLabels = labels;
+            // A tool taken up, however it was: the toolbar, the wheel or a key.
+            if (!InMenu && building && pen.Tool != lastTool && lastTool >= 0) sound.Ui("tool");
+            lastTool = InMenu || !building ? -1 : pen.Tool;
         }
 
         // ------------------------------------------------------------ camera and clicks
