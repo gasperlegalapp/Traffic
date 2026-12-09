@@ -314,9 +314,9 @@ namespace Traffic.Lab
         private float saveGrowthAt;
 
         /// <summary>
-        /// A home has grown a level while the traffic ran. It is written into the drawing, so that
-        /// it is saved and is still so when the roads are next built; its new building is shown;
-        /// and from close in it is heard going up.
+        /// A home, a shop or a works has grown a level while the traffic ran. It is written into the
+        /// drawing, so that it is saved and is still so when the roads are next built; its new
+        /// building is shown; and from close in it is heard going up.
         /// </summary>
         private void HomeGrew(int lot)
         {
@@ -842,7 +842,7 @@ namespace Traffic.Lab
                 Sim.MaxCars = 90;
             }
             Sim.StayHome = building;
-            // Homes build up while the traffic runs, on the player's own map: see Simulation.Growth.
+            // Homes, shops and works build up while the traffic runs, on the player's own map: see Simulation.Growth.
             Sim.Growth = !building && level == null && !Backdrop;
             if (growthUnsaved && Time.unscaledTime > saveGrowthAt)
             {

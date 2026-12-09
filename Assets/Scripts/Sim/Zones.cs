@@ -28,8 +28,10 @@ namespace Traffic.Sim
         /// <summary>How many more rows of squares the lot has behind its building.</summary>
         public int Deep;
         /// <summary>
-        /// How built up it is: 0 as it was first built (a house), and for a home 1 (town houses, a
-        /// low block of flats) and 2 (flats, a tower) as its people get about well (Simulation.Growth).
+        /// How built up it is: 0 as it was first built (a house; a single shop; a shed), then 1
+        /// (town houses, a low block of flats; a block with shops below; works) and 2 (flats, a
+        /// tower; a tall block, a skyscraper; a plant with chimneys). A home is given the next as
+        /// its people get about well, a business as people reach it (Simulation.Growth).
         /// </summary>
         public int Level;
         /// <summary>The middle of the square its building stands on.</summary>

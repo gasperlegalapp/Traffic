@@ -174,8 +174,8 @@ namespace Traffic.Tests
                     Assert.IsTrue(kit[0]);
                     for (int k = 1; k < kit.Length; k++) Assert.IsFalse(kit[k] && !kit[k - 1], "a kit model after one made in code");
                     int top = Footprints.Highest((ZoneKind)zone, size);
-                    // Homes come at three levels, with models at each for every size of lot; shops and works at one so far.
-                    Assert.AreEqual(zone == 1 ? 2 : 0, top, zones[zone] + "/" + size);
+                    // Homes, shops and works all come at three levels, with models at each for every size of lot.
+                    Assert.AreEqual(2, top, zones[zone] + "/" + size);
                     for (int seed = 0; seed < 40; seed++)
                     {
                         double[] all = Footprints.Of((ZoneKind)zone, size, seed);

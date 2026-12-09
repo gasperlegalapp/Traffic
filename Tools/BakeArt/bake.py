@@ -393,11 +393,19 @@ FOOTPRINTS = os.path.join(ROOT, "Assets", "Scripts", "Sim", "Footprints.cs")
 
 # How built up each home is: 0 a house, 1 town houses or a low block, 2 flats and towers. A lot starts with a
 # building of level 0 and is given the next as its people get about well (Simulation.Growth). Anything not
-# listed is level 0. Shops and works have one level so far.
+# listed is level 0. Shops and works have levels too: single shops, cafes and gas stations, then blocks of a few
+# floors with shops below, then the tall ones (on a lot of three squares, a supermarket, then offices, then
+# skyscrapers); sheds and workshops, then works, then the ones with chimneys.
 LEVELS = {
     "res/1/k": 1, "res/1/l": 1, "res/1/m": 2, "res/1/n": 2,
     "res/2/e": 1, "res/2/f": 1, "res/2/g": 1, "res/2/h": 2, "res/2/i": 2,
     "res/3/d": 1, "res/3/a": 2, "res/3/c": 2, "res/3/e": 2,
+    "com/1/a": 1, "com/1/b": 1, "com/1/e": 1, "com/1/d": 2, "com/1/f": 2, "com/1/g": 2,
+    "com/2/b": 1, "com/2/g": 1, "com/2/c": 2, "com/2/h": 2,
+    "com/3/a": 1, "com/3/g": 1, "com/3/h": 1, "com/3/b": 2, "com/3/c": 2, "com/3/d": 2, "com/3/e": 2, "com/3/f": 2,
+    "ind/1/c": 1, "ind/1/d": 1, "ind/1/e": 2, "ind/1/f": 2,
+    "ind/2/a": 1, "ind/2/f": 1, "ind/2/i": 1, "ind/2/d": 2, "ind/2/e": 2, "ind/2/g": 2,
+    "ind/3/a": 1, "ind/3/e": 1, "ind/3/g": 1, "ind/3/b": 2, "ind/3/f": 2, "ind/3/h": 2,
 }
 
 
@@ -434,8 +442,10 @@ namespace Traffic.Sim
     /// driveway beside it or park a car in front of it. The models are listed in the order the
     /// game finds them in, by zone and by the squares their lot is across, so a lot's own number
     /// picks the same one here as it does where the buildings are drawn (ArtFileTests holds the two in step).
-    /// A home has a level: 0 a house, 1 town houses or a low block, 2 flats and towers. A lot is
-    /// given the next as its people get about well (Simulation.Growth), and Pick says which model it has at each.
+    /// A building has a level: 0 what a lot starts with (a house, a single shop, a shed), 1 and 2
+    /// what it builds up into (town houses and then flats, a block with shops below and then a
+    /// tall one, works and then a plant with chimneys). A lot is given the next as its people get
+    /// about well, or as people reach it (Simulation.Growth), and Pick says which model it has at each.
     /// </summary>
     public static class Footprints
     {

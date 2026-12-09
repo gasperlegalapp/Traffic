@@ -1107,6 +1107,121 @@ def headquarters(s):
     parking(s, 16.0, 21.2, -21.2, 21.2, 17, cars=(0, 2, 3, 4, 6, 7, 10, 11, 12, 14, 16), asphalt=False)
 
 
+def hotel(s):
+    """A hotel of eight floors: a window to every room, a roof over the door for cars to pull in under, and its name on top."""
+    floors, fh, pod = 8, 3.2, 4.4
+    top = pod + floors * fh
+    w = block(s, -12.5, -1.5, -13.0, 13.0, 0, top, CREAM, base=BRICK, base_h=0.6)
+    F, B = w["F"], w["B"]
+    F.ribbon(0.9, 2.8, 1.0, 10.4, GLASS, SLATE, posts=4)
+    F.ribbon(0.9, 2.8, 15.6, 25.0, GLASS, SLATE, posts=4)
+    F.door(11.6, 2.8, 3.0, DARK)
+    F.rect(0, 26.0, pod - 0.5, pod, BRICK, 0.06)
+    for f_ in range(floors):
+        v = pod + f_ * fh
+        F.panes(v + 0.8, 1.7, 1.6, 9, 0.6, 25.4, GLASS)
+        B.panes(v + 0.8, 1.7, 1.6, 9, 0.6, 25.4, GLASS)
+        for key in "LR":
+            w[key].panes(v + 0.8, 1.4, 1.6, 3, 1.0, 10.0, GLASS_PALE)
+    for a in (0.0, 25.4):
+        F.slab(a, a + 0.6, 0, top + 0.9, 0.35, BRICK, top=ROOF)
+    flat_roof(s, -12.5, -1.5, -13.0, 13.0, top, rim=BRICK)
+    s.box(-9.5, -5.0, top, top + 2.8, -4.0, 4.0, SLATE_PALE, top=ROOF)
+    ac(s, -7.0, -9.0, top, 2.2, 1.6, 1.1)
+    ac(s, -7.0, 9.0, top, 2.2, 1.6, 1.1)
+    # Its name, standing on the edge of the roof.
+    s.box(-2.0, -1.6, top + 0.45, top + 2.6, -6.5, 6.5, RED)
+    s.box(-1.62, -1.52, top + 1.1, top + 1.9, -5.6, 5.6, LINE)
+    # The roof over the door, and the way under it.
+    canopy(s, -1.5, 4.6, -5.0, 5.0, 4.0, WALL, BRICK, posts=((4.0, -4.4), (4.0, 4.4)), thick=0.5)
+    s.flat(-1.5, 7.0, -13.0, 13.0, CONCRETE, 0.05)
+    planter(s, -1.2, 0.0, -12.6, -6.2)
+    planter(s, -1.2, 0.0, 6.2, 12.6)
+    s.flat(7.0, 14.4, -14.4, 14.4, ASPHALT, 0.04)
+    parking(s, 8.6, 13.8, -13.8, 13.8, 11, cars=(0, 1, 2, 4, 6, 7, 9, 10), asphalt=False)
+    tree(s, 5.6, -11.4, 5.5, GREEN_DARK)
+    tree(s, 5.6, 11.4, 5.5, GREEN)
+
+
+def supermarket(s):
+    """A supermarket: one big low hall with its name across the front, a row of trolleys, and a parking lot as large again."""
+    h = 7.2
+    s.flat(-3.0, 21.8, -21.8, 21.8, ASPHALT, 0.04)
+    w = block(s, -21.5, -4.5, -21.0, 21.0, 0, h, WALL)
+    F = w["F"]
+    F.rect(0, 42.0, h - 2.6, h - 0.3, RED, 0.06)
+    F.sign(12.0, 30.0, h - 2.3, h - 0.6, WALL, RED, out=0.3)
+    F.ribbon(0.8, 2.9, 14.5, 27.5, GLASS, SLATE, posts=5)
+    F.door(19.2, 3.6, 3.1, DARK)
+    F.ribbon(1.2, 1.8, 2.0, 11.0, GLASS_PALE, SLATE, posts=3)
+    F.ribbon(1.2, 1.8, 31.0, 40.0, GLASS_PALE, SLATE, posts=3)
+    # The porch over the doors.
+    canopy(s, -4.5, -0.6, -7.5, 7.5, 3.9, WALL, RED, posts=((-1.0, -7.0), (-1.0, 0.0), (-1.0, 7.0)), thick=0.5)
+    s.flat(-4.5, -3.0, -21.0, 21.0, CONCRETE, 0.06)
+    w["L"].ribbon(1.2, 1.8, 2.0, 15.0, GLASS_PALE, SLATE, posts=4)
+    for a in (4.0, 9.5, 15.0):
+        rollup_door = w["B"]
+        rollup_door.rect(a, a + 3.4, 0.9, 4.3, SLATE, 0.05)
+        rollup_door.rect(a + 0.15, a + 3.25, 1.05, 4.15, SLATE_PALE, 0.1)
+    w["B"].door(30.0, 1.2, 2.2, DARK)
+    flat_roof(s, -21.5, -4.5, -21.0, 21.0, h)
+    for z in (-15.0, -5.0, 5.0, 15.0):
+        ac(s, -13.0, z, h, 2.6, 1.8, 1.2)
+    s.box(-19.0, -15.5, h, h + 1.6, -3.0, 3.0, SLATE_PALE, top=ROOF)
+    # Trolleys under a little roof, in the middle of the lot.
+    for z in (-10.5, 10.5):
+        s.box(5.8, 9.6, 2.0, 2.2, z - 1.3, z + 1.3, SKY, bottom=True)
+        for x in (5.9, 9.5):
+            s.box(x - 0.08, x + 0.08, 0, 2.0, z - 1.25, z - 1.1, SLATE_PALE)
+            s.box(x - 0.08, x + 0.08, 0, 2.0, z + 1.1, z + 1.25, SLATE_PALE)
+        s.box(6.3, 9.1, 0.25, 1.0, z - 0.7, z + 0.7, SLATE_PALE)
+    parking(s, -1.6, 3.6, -21.0, 21.0, 17, cars=(0, 1, 3, 4, 5, 8, 9, 11, 12, 15, 16), asphalt=False)
+    parking(s, 10.4, 15.6, -21.0, 21.0, 17, cars=(1, 2, 6, 7, 10, 13, 14), asphalt=False)
+    parking(s, 15.6, 20.8, -21.0, 21.0, 17, cars=(0, 4, 9, 16), asphalt=False)
+    pylon(s, 21.0, -20.6, 9.0, RED, LINE, w=1.6, board=3.6)
+    tree(s, 20.4, 20.4, 5.5, GREEN_DARK)
+
+
+def retail_park(s):
+    """Shops round two sides of a parking lot: a long row across the back and a larger store down one side."""
+    h = 5.4
+    s.flat(-8.0, 21.8, -21.8, 9.0, ASPHALT, 0.04)
+    # The row across the back.
+    w = block(s, -21.5, -11.0, -21.0, 9.0, 0, h, WALL)
+    looks = (((AMBER, WALL), ORANGE), ((SKY, WALL), SLATE_MID), ((RED, WALL), RED), ((GREEN, WALL), GREEN_DARK), ((BRICK, CREAM), BRICK))
+    for i, (awning, sign) in enumerate(looks):
+        shop_front(w["F"], 6.0 * i, 6.0 * (i + 1), h, awning, sign)
+    for i in range(5):
+        w["B"].door(6.0 * i + 2.4, 1.1, 2.2, DARK)
+    flat_roof(s, -21.5, -11.0, -21.0, 9.0, h)
+    for i in range(5):
+        ac(s, -16.5, -18.0 + 6.0 * i, h)
+    s.flat(-11.0, -8.0, -21.0, 9.0, CONCRETE, 0.06)
+    # The larger store down the side, its front to the lot.
+    h2 = 7.0
+    v = block(s, -21.5, 14.0, 9.0, 21.0, 0, h2, CREAM, base=BRICK, base_h=0.6)
+    R = v["R"]
+    R.rect(10.5, 35.5, h2 - 2.4, h2 - 0.3, GREEN_DARK, 0.06)
+    R.sign(16.0, 30.0, h2 - 2.1, h2 - 0.6, WALL, GREEN, out=0.3)
+    R.ribbon(0.8, 2.8, 14.0, 32.0, GLASS, SLATE, posts=7)
+    R.door(21.5, 3.0, 3.0, DARK)
+    R.awning(13.0, 33.0, 4.3, 1.6, 0.5, (GREEN, WALL))
+    v["F"].ribbon(1.0, 2.2, 1.5, 10.5, GLASS, SLATE, posts=3)
+    v["L"].door(6.0, 3.4, 3.4, SLATE_PALE)
+    v["L"].door(14.0, 3.4, 3.4, SLATE_PALE)
+    flat_roof(s, -21.5, 14.0, 9.0, 21.0, h2, rim=BRICK)
+    for x in (-14.0, -3.0, 8.0):
+        ac(s, x, 15.0, h2, 2.4, 1.8, 1.2)
+    s.flat(-8.0, 14.0, 6.6, 9.0, CONCRETE, 0.06)
+    parking(s, -6.4, -1.2, -20.6, 5.6, 10, cars=(0, 2, 3, 6, 7, 9), asphalt=False)
+    parking(s, 5.2, 10.4, -20.6, 5.6, 10, cars=(1, 4, 5, 8), asphalt=False)
+    parking(s, 10.4, 15.6, -20.6, 5.6, 10, cars=(0, 3, 7), asphalt=False)
+    planter(s, 15.0, 21.0, 9.6, 10.8)
+    tree(s, 18.0, 15.5, 6.0, GREEN)
+    tree(s, 20.4, -20.4, 5.5, GREEN_DARK)
+    pylon(s, 20.8, 6.6, 8.5, WALL, AMBER, w=1.6, board=3.4)
+
+
 # ---------------------------------------------------------------------------------- workshops and works
 
 def rollup(wall, a, w, h, open=False, v=0.0, color=SLATE_PALE):
@@ -1489,6 +1604,9 @@ MADE = [
     ("com/2/g", office_block),
     ("com/3/g", office_park),
     ("com/3/h", headquarters),
+    ("com/2/h", hotel),
+    ("com/3/i", supermarket),
+    ("com/3/j", retail_park),
     ("ind/1/g", auto_shop),
     ("ind/1/h", machine_shop),
     ("ind/1/i", small_works),

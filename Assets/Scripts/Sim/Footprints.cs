@@ -10,8 +10,10 @@ namespace Traffic.Sim
     /// driveway beside it or park a car in front of it. The models are listed in the order the
     /// game finds them in, by zone and by the squares their lot is across, so a lot's own number
     /// picks the same one here as it does where the buildings are drawn (ArtFileTests holds the two in step).
-    /// A home has a level: 0 a house, 1 town houses or a low block, 2 flats and towers. A lot is
-    /// given the next as its people get about well (Simulation.Growth), and Pick says which model it has at each.
+    /// A building has a level: 0 what a lot starts with (a house, a single shop, a shed), 1 and 2
+    /// what it builds up into (town houses and then flats, a block with shops below and then a
+    /// tall one, works and then a plant with chimneys). A lot is given the next as its people get
+    /// about well, or as people reach it (Simulation.Growth), and Pick says which model it has at each.
     /// </summary>
     public static class Footprints
     {
@@ -27,9 +29,9 @@ namespace Traffic.Sim
             // com1
             new[] { new[] { -0.500, 0.500, -0.470, 0.470 }, new[] { -0.485, 0.485, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.405, 0.405 }, new[] { -0.500, 0.500, -0.467, 0.467 }, new[] { -0.500, 0.500, -0.438, 0.438 }, new[] { -0.500, 0.500, -0.408, 0.408 }, new[] { -0.475, 0.475, -0.500, 0.500 }, new[] { -0.572, 0.580, -0.580, 0.580 }, new[] { -0.492, 0.496, -0.576, 0.576 }, new[] { -0.547, 0.580, -0.454, 0.454 }, new[] { -0.580, 0.580, -0.580, 0.580 }, new[] { -0.543, 0.404, -0.484, 0.572 } },
             // com2
-            new[] { new[] { -0.307, 0.307, -0.500, 0.500 }, new[] { -0.226, 0.226, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.476, 0.476 }, new[] { -0.574, 0.591, -0.591, 0.591 }, new[] { -0.570, 0.591, -0.591, 0.591 }, new[] { -0.580, 0.591, -0.591, 0.591 }, new[] { -0.498, 0.591, -0.591, 0.591 } },
+            new[] { new[] { -0.307, 0.307, -0.500, 0.500 }, new[] { -0.226, 0.226, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.476, 0.476 }, new[] { -0.574, 0.591, -0.591, 0.591 }, new[] { -0.570, 0.591, -0.591, 0.591 }, new[] { -0.580, 0.591, -0.591, 0.591 }, new[] { -0.498, 0.591, -0.591, 0.591 }, new[] { -0.519, 0.591, -0.591, 0.591 } },
             // com3
-            new[] { new[] { -0.392, 0.392, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.461, 0.461 }, new[] { -0.500, 0.500, -0.461, 0.461 }, new[] { -0.480, 0.480, -0.500, 0.500 }, new[] { -0.890, 0.917, -0.917, 0.917 }, new[] { -0.805, 0.917, -0.917, 0.917 } },
+            new[] { new[] { -0.392, 0.392, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.461, 0.461 }, new[] { -0.500, 0.500, -0.461, 0.461 }, new[] { -0.480, 0.480, -0.500, 0.500 }, new[] { -0.890, 0.917, -0.917, 0.917 }, new[] { -0.805, 0.917, -0.917, 0.917 }, new[] { -0.911, 0.918, -0.917, 0.918 }, new[] { -0.911, 0.918, -0.918, 0.890 } },
             // ind1
             new[] { new[] { -0.496, 0.496, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.395, 0.395 }, new[] { -0.500, 0.500, -0.395, 0.395 }, new[] { -0.351, 0.351, -0.500, 0.500 }, new[] { -0.500, 0.500, -0.356, 0.356 }, new[] { -0.500, 0.500, -0.311, 0.311 }, new[] { -0.551, 0.580, -0.580, 0.580 }, new[] { -0.568, 0.580, -0.580, 0.580 }, new[] { -0.564, 0.585, -0.580, 0.580 } },
             // ind2
@@ -48,17 +50,17 @@ namespace Traffic.Sim
             // res3
             new[] { 2, 0, 2, 1, 2, 0 },
             // com1
-            new[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 1, 1, 0, 2, 1, 2, 2, 0, 0, 0, 0, 0 },
             // com2
-            new[] { 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 0, 1, 2, 0, 0, 0, 1, 2 },
             // com3
-            new[] { 0, 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 1, 2, 2, 2, 2, 2, 1, 1, 0, 0 },
             // ind1
-            new[] { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 0, 0, 1, 1, 2, 2, 0, 0, 0 },
             // ind2
-            new[] { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 1, 0, 0, 2, 2, 1, 2, 0, 1 },
             // ind3
-            new[] { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+            new[] { 1, 2, 0, 0, 1, 2, 1, 2, 0 },
         };
 
         /// <summary>Whether each model is one of the kits' own (the rest are made in code).</summary>
@@ -73,9 +75,9 @@ namespace Traffic.Sim
             // com1
             new[] { true, true, true, true, true, true, true, false, false, false, false, false },
             // com2
-            new[] { true, true, true, false, false, false, false },
+            new[] { true, true, true, false, false, false, false, false },
             // com3
-            new[] { true, true, true, true, true, true, false, false },
+            new[] { true, true, true, true, true, true, false, false, false, false },
             // ind1
             new[] { true, true, true, true, true, true, false, false, false },
             // ind2

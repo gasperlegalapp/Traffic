@@ -167,7 +167,8 @@ namespace Traffic.Sim
         /// enough drives since the last time (GrowDrives, for each car it keeps) and those drives
         /// took no more than GrowWhenUnder times what they would on empty roads. So a town whose
         /// roads work grows, and brings more cars with it; a home on a jammed street stays as it
-        /// is, and looks again when its recent drives are better. OnGrowth is told the lot.
+        /// is, and looks again when its recent drives are better. Shops and works grow as well,
+        /// by the people who reach them (GrowVisits). OnGrowth is told the lot.
         /// </summary>
         public bool Growth;
         public Action<int> OnGrowth;
@@ -181,7 +182,25 @@ namespace Traffic.Sim
         public double GrowWhenUnder = 3.0;
         /// <summary>The drives (one way) each of a home's cars has to have made before it grows from level 0, and from level 1: there and back once, then twice.</summary>
         public static readonly int[] GrowDrives = { 2, 4 };
-        /// <summary>For each door, its cars, and since it last grew or last looked: the drives they have made, the seconds those took, and would have on empty roads.</summary>
+        /// <summary>
+        /// Shops and works build up too (the player asked for that next): a single shop, a cafe or
+        /// a gas station, then a block of a few floors, then a tall one; a shed or a workshop,
+        /// then works, then the ones with chimneys. What counts for a business is the people who
+        /// reach it: it is given its next level once this many have turned in at its door since
+        /// the last time, for each square its lot is across, and their drives there took no more
+        /// than GrowWhenUnder times what they would on empty roads. A business that has grown
+        /// draws more of the town's drives (twice as many at level 1 as at level 0, three times
+        /// at level 2: PickPlace), so growing brings traffic to its street.
+        /// </summary>
+        public static readonly int[] GrowVisits = { 4, 8 };
+        /// <summary>How many shops and works have grown a level.</summary>
+        public int GrownBusinesses;
+        /// <summary>The highest level any shop or works has: while it is 0, a place to go is picked as it always was.</summary>
+        private int busiest;
+        /// <summary>
+        /// For each door, its cars, and since it last grew or last looked: the drives counted for it (a home's own
+        /// cars' drives, both ways; at a business the drives that ended there), the seconds those took, and would have on empty roads.
+        /// </summary>
         private int[] homeCars, homeDrives;
         private double[] homeSeconds, homeIdeal;
 
@@ -211,10 +230,15 @@ namespace Traffic.Sim
             homeDrives = new int[Doors.Count];
             homeSeconds = new double[Doors.Count];
             homeIdeal = new double[Doors.Count];
+            busiest = 0;
             for (int i = 0; i < Doors.Count; i++)
             {
                 Lot lot = World.Lots[Doors[i].Lot];
-                if (lot.Kind != ZoneKind.Residential) continue;
+                if (lot.Kind != ZoneKind.Residential)
+                {
+                    busiest = Math.Max(busiest, lot.Level);
+                    continue;
+                }
                 int cars = (int)Math.Round(Driveways.Cars(lot) * carsPerHome);
                 MoveIn(i, Math.Max(cars, carsPerHome > 0 ? 1 : 0));
             }
@@ -245,20 +269,31 @@ namespace Traffic.Sim
             return -1;
         }
 
-        /// <summary>A resident has finished a drive: count it for its home, and when it is one that brings it home, see whether the home grows.</summary>
-        private void Drove(Resident r, bool home)
+        /// <summary>
+        /// A resident has finished a drive, at this door: count it for its home, and for the business if that is where
+        /// it has come. Then see whether the place it has reached grows: its home, when it is home again, or the business.
+        /// </summary>
+        private void Drove(Resident r, int at, bool home)
         {
             homeDrives[r.Home]++;
             homeSeconds[r.Home] += Time - r.Began;
             homeIdeal[r.Home] += r.Ideal;
-            if (!Growth || !home) return;
-            int door = r.Home;
+            int door = home ? r.Home : at;
+            if (!home)
+            {
+                if (door < 0 || door >= Doors.Count || door == r.Home) return;
+                homeDrives[door]++;
+                homeSeconds[door] += Time - r.Began;
+                homeIdeal[door] += r.Ideal;
+            }
+            if (!Growth) return;
             Lot lot = World.Lots[Doors[door].Lot];
             if (lot.Level >= Footprints.Highest(lot.Kind, lot.Size) || lot.Level >= GrowDrives.Length) return;
-            if (homeDrives[door] < GrowDrives[lot.Level] * homeCars[door]) return;
+            int needed = home ? GrowDrives[lot.Level] * homeCars[door] : GrowVisits[lot.Level] * Math.Max(1, Math.Min(lot.Size, 3));
+            if (homeDrives[door] < needed) return;
             if (homeSeconds[door] > GrowWhenUnder * Math.Max(homeIdeal[door], 1))
             {
-                // Its people have been held up. Half of that is forgotten, so that what counts is how they get about from now on.
+                // The people who come and go here have been held up. Half of that is forgotten, so that what counts is how they get about from now on.
                 homeDrives[door] /= 2;
                 homeSeconds[door] /= 2;
                 homeIdeal[door] /= 2;
@@ -267,9 +302,17 @@ namespace Traffic.Sim
             lot.Level++;
             homeDrives[door] = 0;
             homeSeconds[door] = homeIdeal[door] = 0;
-            Grown++;
-            // The people who move in bring their cars.
-            MoveIn(door, Driveways.Cars(lot) - homeCars[door]);
+            if (home)
+            {
+                Grown++;
+                // The people who move in bring their cars.
+                MoveIn(door, Driveways.Cars(lot) - homeCars[door]);
+            }
+            else
+            {
+                GrownBusinesses++;
+                busiest = Math.Max(busiest, lot.Level);
+            }
             if (OnGrowth != null) OnGrowth(Doors[door].Lot);
         }
 
@@ -527,12 +570,16 @@ namespace Traffic.Sim
         private int PickPlace(Door from)
         {
             // A few tries at random are enough: most places can be reached, and working out every way to every door for nothing would not be.
-            for (int tries = 0; tries < 6; tries++)
+            // (Twice as many once some business has grown, since the smaller ones are then passed over some of the time.)
+            for (int tries = 0; tries < (busiest > 0 ? 12 : 6); tries++)
             {
                 int pick = (int)(Rng.Next() * Doors.Count);
                 if (pick >= Doors.Count) pick = Doors.Count - 1;
                 Door to = Doors[pick];
                 if (to.Kind != ZoneKind.Commercial && to.Kind != ZoneKind.Industrial) continue;
+                // A business that has grown draws more: one at level 2 three times what one at level 0 does. (No dice are thrown for this until one has grown.)
+                int level = World.Lots[to.Lot].Level;
+                if (level < busiest && Rng.Next() * (1 + busiest) >= 1 + level) continue;
                 if (double.IsInfinity(DriveTime(from, to)) || double.IsInfinity(DriveTime(to, from))) continue;
                 return pick;
             }
@@ -676,7 +723,7 @@ namespace Traffic.Sim
             ResidentIdeal += r.Ideal;
             r.Car = null;
             int at = car.Door, place;
-            Drove(r, r.State == ResidentState.Back);
+            Drove(r, at, r.State == ResidentState.Back);
             if (r.State == ResidentState.Out)
             {
                 r.State = ResidentState.Away;

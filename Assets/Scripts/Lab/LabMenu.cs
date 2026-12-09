@@ -80,6 +80,19 @@ namespace Traffic.Lab
             map.SetZone(-half + 1, -half + 1, -half + 8, half - 1, ZoneKind.Residential);
             map.SetZone(-half + 9, -half + 1, half - 9, half - 1, ZoneKind.Commercial);
             map.SetZone(half - 8, -half + 1, half - 1, half - 1, ZoneKind.Industrial);
+            // A town that has been lived in for a while: built up most in the middle, and less toward its edges
+            // (every lot starts low and builds up as the traffic runs, and nothing grows behind the title).
+            map.Lots();
+            foreach (Lot lot in map.Built)
+            {
+                int far = System.Math.Max(System.Math.Abs(lot.I), System.Math.Abs(lot.J));
+                int built = far <= 4 ? 2 : far <= 8 ? 1 : 0;
+                if (built > 0 && lot.Seed % 3 == 0) built--;
+                // Homes stay as they start: each step up brings cars, and this town is kept quiet. (Measured with its homes a
+                // step up: 96 cars for 75, and now and then a car easing through another in a locked junction.)
+                if (lot.Kind == ZoneKind.Residential) built = 0;
+                map.SetLevel(lot.I, lot.J, built);
+            }
             return map;
         }
 

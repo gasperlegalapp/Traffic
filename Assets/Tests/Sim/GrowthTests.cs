@@ -9,7 +9,8 @@ namespace Traffic.Tests
     /// <summary>
     /// Homes that build up while the traffic runs. The player asked for the zones to "build up even
     /// more, like the apartment buildings", over time. The rule: a home is given its next level once
-    /// its people have made a few drives and were not held up much on them.
+    /// its people have made a few drives and were not held up much on them. Shops and works followed
+    /// ("make shops and works grow next"): one grows once enough people have reached it.
     /// </summary>
     public class GrowthTests
     {
@@ -37,11 +38,10 @@ namespace Traffic.Tests
             // In a quiet town most homes have grown a level within the half hour, the first within ten minutes.
             Assert.Greater(sim.Grown, homes / 2);
             Assert.Less(first, 600);
-            Assert.AreEqual(sim.Grown, told.Count, "the game is told of each one");
-            Assert.AreEqual(sim.Grown, world.Lots.Sum(l => l.Level));
-            foreach (int lot in told) Assert.AreEqual(ZoneKind.Residential, world.Lots[lot].Kind);
+            Assert.AreEqual(sim.Grown + sim.GrownBusinesses, told.Count, "the game is told of each one");
+            Assert.AreEqual(sim.Grown, world.Lots.Where(l => l.Kind == ZoneKind.Residential).Sum(l => l.Level));
+            Assert.AreEqual(sim.GrownBusinesses, world.Lots.Where(l => l.Kind != ZoneKind.Residential).Sum(l => l.Level));
             foreach (Lot lot in world.Lots) Assert.LessOrEqual(lot.Level, Footprints.Highest(lot.Kind, lot.Size));
-            Assert.IsTrue(world.Lots.Where(l => l.Kind != ZoneKind.Residential).All(l => l.Level == 0), "shops and works do not grow yet");
             // Every home keeps the cars its level gives it, each resident's place at home is its own, and it is one of the
             // places that are in use.
             for (int d = 0; d < sim.Doors.Count; d++)
@@ -96,10 +96,129 @@ namespace Traffic.Tests
             held.Settle();
             for (int i = 0; i < 30 * 60 * 12; i++) held.Step();
             Assert.AreEqual(0, held.Grown);
+            Assert.AreEqual(0, held.GrownBusinesses);
             // Until it does not grow, growth changes nothing in the traffic: the two towns ran alike.
             Assert.AreEqual(plain.ResidentTrips, held.ResidentTrips);
             Assert.AreEqual(plain.Cars.Count, held.Cars.Count);
             for (int i = 0; i < plain.Cars.Count; i++) Assert.AreEqual(plain.Cars[i].X, held.Cars[i].X, 1e-9);
+        }
+
+        [Test]
+        public void ShopsAndWorksGrowAsPeopleReachThem()
+        {
+            // A town that is mostly homes, so that its few shops and works each see plenty of people.
+            EditableMap map;
+            World world = Homely(out map);
+            var sim = new Simulation(world, 9) { ArrivalsPerMinute = 0, Growth = true };
+            sim.Settle();
+            int shops = world.Lots.Count(l => l.Kind == ZoneKind.Commercial), works = world.Lots.Count(l => l.Kind == ZoneKind.Industrial);
+            Assert.Greater(shops, 3);
+            Assert.Greater(works, 3);
+            var told = new List<int>();
+            sim.OnGrowth = lot => told.Add(lot);
+            double first = -1;
+            for (int i = 0; i < 30 * 60 * 30; i++)
+            {
+                sim.Step();
+                if (first < 0 && sim.GrownBusinesses > 0) first = sim.Time;
+            }
+            int shopsUp = world.Lots.Count(l => l.Kind == ZoneKind.Commercial && l.Level > 0), worksUp = world.Lots.Count(l => l.Kind == ZoneKind.Industrial && l.Level > 0);
+            TestContext.WriteLine("ACC business growth: shops " + shops + " of which grown " + shopsUp + ", works " + works + " of which grown " + worksUp + ", at the top "
+                + world.Lots.Count(l => l.Kind != ZoneKind.Residential && l.Level == 2) + "; the first after " + (first / 60).ToString("0.0") + " min; homes grew " + sim.Grown + " times; drives at "
+                + (sim.ResidentSeconds / sim.ResidentIdeal).ToString("0.00") + " times empty roads");
+            Assert.Greater(shopsUp, shops / 5);
+            Assert.Greater(worksUp, works / 5);
+            Assert.Less(first, 900);
+            Assert.AreEqual(sim.GrownBusinesses, world.Lots.Where(l => l.Kind != ZoneKind.Residential).Sum(l => l.Level));
+            Assert.AreEqual(sim.GrownBusinesses, told.Count(lot => world.Lots[lot].Kind != ZoneKind.Residential));
+            foreach (Lot lot in world.Lots) Assert.LessOrEqual(lot.Level, Footprints.Highest(lot.Kind, lot.Size));
+            // A business keeps no cars of its own however far it has grown.
+            for (int d = 0; d < sim.Doors.Count; d++)
+            {
+                if (sim.Doors[d].Kind != ZoneKind.Residential) Assert.AreEqual(0, sim.Residents.Count(r => r.Home == d));
+            }
+            // No visitor's car stands inside a building that has grown: the places were laid clear of all it would ever be.
+            foreach (Car c in sim.OffRoad)
+            {
+                if (!c.Parked) continue;
+                foreach (Lot lot in world.Lots)
+                {
+                    double[] at = Footprints.At(lot.Kind, lot.Size, lot.Level, lot.Seed);
+                    double ux = Math.Cos(lot.Facing), uy = Math.Sin(lot.Facing), unit = lot.Unit;
+                    for (double along = -2.25; along <= 2.26; along += 0.75)
+                    {
+                        double x = c.X + Math.Cos(c.H) * along - lot.Stand.X, y = c.Y + Math.Sin(c.H) * along - lot.Stand.Y;
+                        double t = (x * ux + y * uy) / unit, a = (-x * uy + y * ux) / unit;
+                        Assert.IsFalse(t > at[0] && t < at[1] && a > at[2] && a < at[3], "a car parked inside a building that has grown");
+                    }
+                }
+            }
+            Assert.AreEqual(0, sim.Crashes);
+            Assert.AreEqual(0, sim.ResidentsLost);
+        }
+
+        [Test]
+        public void ABusinessThatHasGrownDrawsMoreOfTheTown()
+        {
+            // One business in four at the top and the rest as they started: each of those is picked three times as often.
+            EditableMap map;
+            World world = Homely(out map);
+            var big = new HashSet<int>();
+            for (int d = 0, n = 0; d < world.Doors.Count; d++)
+            {
+                if (world.Doors[d].Kind == ZoneKind.Residential || n++ % 4 != 0) continue;
+                world.Lots[world.Doors[d].Lot].Level = 2;
+                big.Add(d);
+            }
+            Assert.Greater(big.Count, 8);
+            var sim = new Simulation(world, 4) { ArrivalsPerMinute = 0 };
+            sim.Settle();
+            var visits = new Dictionary<int, int>();
+            var was = new List<ResidentState>();
+            for (int i = 0; i < 30 * 60 * 30; i++)
+            {
+                sim.Step();
+                // Each stay away is counted once, as it begins.
+                for (int r = 0; r < sim.Residents.Count; r++)
+                {
+                    Resident one = sim.Residents[r];
+                    if (r >= was.Count) was.Add(one.State);
+                    if (one.State == ResidentState.Away && was[r] != ResidentState.Away && one.Place >= 0)
+                    {
+                        int n;
+                        visits.TryGetValue(one.Place, out n);
+                        visits[one.Place] = n + 1;
+                    }
+                    was[r] = one.State;
+                }
+            }
+            int others = sim.Doors.Count(d => d.Kind != ZoneKind.Residential) - big.Count, toBig = visits.Where(v => big.Contains(v.Key)).Sum(v => v.Value);
+            double eachBig = toBig / (double)big.Count, each = (visits.Values.Sum() - toBig) / (double)others;
+            TestContext.WriteLine("ACC draw: " + visits.Values.Sum() + " stays away, " + eachBig.ToString("0.0") + " at each of the " + big.Count + " businesses that have grown, " + each.ToString("0.0") + " at each of the " + others + " others");
+            Assert.Greater(visits.Values.Sum(), 300);
+            Assert.Greater(eachBig, 2.2 * each);
+            Assert.Less(eachBig, 4.0 * each);
+            Assert.AreEqual(0, sim.Grown + sim.GrownBusinesses, "nothing grows unless asked");
+        }
+
+        /// <summary>A town of nine blocks that is two thirds homes, with works and shops in the last third.</summary>
+        private static World Homely(out EditableMap map)
+        {
+            map = new EditableMap();
+            RoadType street = RoadType.ById("s2");
+            const int half = 12;
+            for (int k = -half; k <= half; k += 8)
+            {
+                map.TryAdd(new Vec(-half * Sq - 60, k * Sq), new Vec(half * Sq + 60, k * Sq), street, true);
+                map.TryAdd(new Vec(k * Sq, -half * Sq - 60), new Vec(k * Sq, half * Sq + 60), street, true);
+            }
+            map.SetZone(-half + 1, -half + 1, half - 9, half - 1, ZoneKind.Residential);
+            map.SetZone(half - 8, -half + 1, half - 1, 0, ZoneKind.Industrial);
+            map.SetZone(half - 8, 1, half - 1, half - 1, ZoneKind.Commercial);
+            World world = map.ToWorld();
+            world.Lots = map.Lots(world.ZonedSquares);
+            world.Doors = Driveways.Find(world);
+            return world;
         }
 
         [Test]
@@ -126,6 +245,11 @@ namespace Traffic.Tests
             // A level a lot of that kind cannot have is brought down to the highest it can.
             Assert.IsTrue(map.SetLevel(home.I, home.J, 9));
             Assert.AreEqual(Footprints.Highest(ZoneKind.Residential, home.Size), map.Lots().Single(l => l.I == home.I && l.J == home.J).Level);
+            // A shop's level is kept the same way.
+            Lot shop = map.Lots().First(l => l.Kind == ZoneKind.Commercial);
+            Assert.IsTrue(map.SetLevel(shop.I, shop.J, 1));
+            Assert.AreEqual(1, EditableMap.Parse(map.Serialize()).Lots().Single(l => l.I == shop.I && l.J == shop.J).Level);
+            map.SetLevel(shop.I, shop.J, 0);
             // A drawing in which nothing has grown saves exactly as it did before there was growth.
             map.SetLevel(home.I, home.J, 0);
             map.SetZone(8, 1, 9, 3, ZoneKind.None);
