@@ -319,7 +319,7 @@ public static class Program
                     if (i % 30 == 0) standing += sim.Cars.Count(c => c.V < 0.3);
                 }
                 ran = sim.Residents.Count + " residents made " + sim.ResidentTrips + " drives (" + (sim.ResidentSeconds / Math.Max(sim.ResidentIdeal, 1)).ToString("0.00") + " times the time on empty roads), " + sim.ResidentsLost + " lost; "
-                    + (cars / steps).ToString("0") + " vehicles on the road on average (most " + most + "), " + (standing * 30.0 / Math.Max(cars, 1)).ToString("0.00") + " of them standing; crashes " + sim.Crashes + ".";
+                    + (cars / steps).ToString("0") + " vehicles on the road on average (most " + most + "), " + (standing * 30.0 / Math.Max(cars, 1)).ToString("0.00") + " of them standing; crashes " + sim.Crashes + "; times a car eased through another to get out of a locked intersection " + sim.Squeezes + ".";
             }
             catch (Exception e)
             {

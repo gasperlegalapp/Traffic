@@ -138,6 +138,8 @@ namespace Traffic.Sim
         public double NextBump;
         /// <summary>Seconds spent stopped inside an intersection.</summary>
         public double BoxWait;
+        /// <summary>Boxed in for so long, by a ring of cars each in the next one's way, that it is easing through the one in front of it: see Simulation.Squeezes.</summary>
+        public bool Squeezing;
         /// <summary>Has driven off the edge of the map.</summary>
         public bool Gone;
         public bool Crashed;
@@ -287,6 +289,15 @@ namespace Traffic.Sim
         public int Crashes;
         /// <summary>With crashes off: times a car ran into the back of another and was simply held behind it.</summary>
         public int Bumps;
+        /// <summary>
+        /// How many times a car has eased through another to get out of an intersection that had locked: four, say,
+        /// each standing in the next one's way, none able to move. Nobody backs up in this game, so after
+        /// SqueezeAfter seconds of that the one that has waited longest goes through the car in front of it at
+        /// walking pace, which is not a crash. It should be rare: see JunctionStop.
+        /// </summary>
+        public int Squeezes;
+        /// <summary>How long a car stands boxed in before it eases through, seconds.</summary>
+        public const double SqueezeAfter = 40;
         /// <summary>When false, cars that touch are not wrecked: a car is held behind the one it hit, and cars that cross paths pass through each other.</summary>
         public bool CrashesEnabled = true;
         /// <summary>Vehicles that have driven off the edge of the map.</summary>
@@ -1097,6 +1108,7 @@ namespace Traffic.Sim
             // Fixed things to stop for: the end of the lane, the stop line, a gap to wait for.
             car.StopDist = double.PositiveInfinity;
             car.StopKind = Binding.Free;
+            if (lane.Kind != LaneKind.Connector) car.Squeezing = false;
             double StopFor(double dist, Binding kind)
             {
                 double a = DriverModel.Idm(car.V, v0, Math.Max(dist, 0) + d.S0, car.V, drv.Headway, d);
@@ -1370,9 +1382,21 @@ namespace Traffic.Sim
                             if (theirs <= 0 || e.S - e.Car.Len / 2 >= cz.FoeOut) continue;
                             if (theirs > mine || (theirs == mine && e.Car.Id < car.Id)) hold = true;
                         }
-                        if (hold && (!found || 0.2 < stopDist))
+                        // Held like this for a long time, it is in a ring of cars each in the next one's way (a bus going
+                        // straight on waiting for a car crossing, that for a car turning left, and that for the bus: seen
+                        // standing for five minutes). Nobody backs up, so it eases through the one in front of it.
+                        if (hold && car.BoxWait > SqueezeAfter && !car.Squeezing)
                         {
-                            stopDist = 0.2;
+                            car.Squeezing = true;
+                            Squeezes++;
+                        }
+                        if (car.Squeezing) hold = false;
+                        // (Here, and no further: the stopping place was given as 0.2 m on from wherever the car was, so it
+                        // never quite stopped and crept on at walking pace into the car it was holding for. In a jammed
+                        // crossing of two avenues that made six fender benders in ten minutes, each at about 0.15 m/s.)
+                        if (hold && (!found || 0 < stopDist))
+                        {
+                            stopDist = 0;
                             stopKind = Binding.Yield;
                             found = true;
                         }
@@ -2290,6 +2314,8 @@ namespace Traffic.Sim
         {
             if (a.Crashed && b.Crashed) return;
             if (Time < a.CrashImmuneUntil || Time < b.CrashImmuneUntil) return;
+            // A car easing its way out of a locked intersection goes through the one in its way at walking pace: no crash.
+            if (a.Squeezing || b.Squeezing) return;
             double dx = b.X - a.X;
             double dy = b.Y - a.Y;
             double reach = (a.Len + b.Len) / 2 + 1.5;
