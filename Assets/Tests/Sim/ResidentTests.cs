@@ -553,7 +553,9 @@ namespace Traffic.Tests
             map.SetZone(1, -7, 1, 7, ZoneKind.Commercial);
             World world = map.ToWorld();
             world.Lots = map.Lots(world.ZonedSquares);
-            var sim = new Simulation(world, 2) { ArrivalsPerMinute = 0, HomeStay = 60, AwayStay = 40 };
+            // (With nobody turning left across the road, which is the other way out of the same fix: LeftTurnTests. On a road
+            // with a median, or one-way, this is still the only way.)
+            var sim = new Simulation(world, 2) { ArrivalsPerMinute = 0, HomeStay = 60, AwayStay = 40, LeftTurns = false };
             sim.Settle();
             List<Door> homes = sim.Doors.Where(d => d.Kind == ZoneKind.Residential).ToList(), shops = sim.Doors.Where(d => d.Kind == ZoneKind.Commercial).ToList();
             Assert.Greater(homes.Count, 10);
@@ -586,6 +588,23 @@ namespace Traffic.Tests
             Assert.Greater(sim.ResidentTrips, 3 * sim.Residents.Count);
             // Each car that comes back is the one that went: the same number, on the road once.
             Assert.AreEqual(sim.Cars.Count, sim.Cars.Select(c => c.Id).Distinct().Count());
+
+            // With left turns as well, they mostly turn across the road instead, and still nobody is cut off or lost.
+            var both = new Simulation(world, 2) { ArrivalsPerMinute = 0, HomeStay = 60, AwayStay = 40 };
+            both.Settle();
+            var reached = new HashSet<int>();
+            for (int i = 0; i < 30 * 600; i++)
+            {
+                both.Step();
+                for (int r = 0; r < both.Residents.Count; r++) if (both.Residents[r].State == ResidentState.Away) reached.Add(r);
+            }
+            TestContext.WriteLine("ACC the same with left turns: reached a shop " + reached.Count + " of " + both.Residents.Count + ", drives " + both.ResidentTrips + ", turned across in " + both.LeftTurnsIn
+                + " and out " + both.LeftTurnsOut + ", off the map and back " + both.TurnedBack + ", lost " + both.ResidentsLost + ", crashes " + both.Crashes);
+            Assert.AreEqual(both.Residents.Count, reached.Count);
+            Assert.AreEqual(0, both.ResidentsLost);
+            Assert.AreEqual(0, both.Crashes);
+            Assert.Greater(both.LeftTurnsIn + both.LeftTurnsOut, 20);
+            Assert.Greater(both.ResidentTrips, sim.ResidentTrips);
 
             // The traffic passing through does not turn round: one edge of the map is not reached from itself that way.
             foreach (int edge in sim.Routes.Exits) Assert.IsFalse(sim.Routes.Connected(edge, edge));

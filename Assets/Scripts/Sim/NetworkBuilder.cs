@@ -608,6 +608,7 @@ namespace Traffic.Sim
                 {
                     world.Lanes[i].Road = roads.IndexOf(r);
                     world.Lanes[i].RoadLanes = through;
+                    world.Lanes[i].Divided = r.Inner > 0.5 && r.Fwd.Length > 0 && r.Back.Length > 0 && !r.PavedMiddle;
                 }
                 // A divided road has a strip of ground down the middle, a little narrower than the gap between its yellow lines.
                 if (r.Inner > 0.5 && r.Fwd.Length > 0 && r.Back.Length > 0 && !r.PavedMiddle)

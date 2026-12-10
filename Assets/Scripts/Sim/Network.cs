@@ -48,6 +48,8 @@ namespace Traffic.Sim
         public int Slot;
         /// <summary>For a lane of a road: which road it belongs to (the same number for both directions), and how many lanes that road has in all. -1 and 0 for a path through an intersection.</summary>
         public int Road = -1, RoadLanes;
+        /// <summary>Its road has ground down the middle, between the two ways (a median): nobody turns across it except at an intersection.</summary>
+        public bool Divided;
         /// <summary>Neighbor lanes going the same way. A lane can have several along its length.</summary>
         public List<int> Lefts = new List<int>();
         public List<int> Rights = new List<int>();

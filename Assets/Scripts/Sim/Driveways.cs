@@ -468,12 +468,153 @@ namespace Traffic.Sim
             var first = new Plan(ground, null);
             first.LayAll();
             Points lines = first.AlleyLines();
-            if (lines.Count == 0) return first.Doors;
+            if (lines.Count == 0)
+            {
+                LayAcross(world, first.Doors);
+                return first.Doors;
+            }
             var second = new Plan(ground, lines);
             second.LayAll();
             second.LayAlleys(first.Planned);
             world.Alleys = second.Alleys;
+            LayAcross(world, second.Doors);
             return second.Doors;
+        }
+
+        /// <summary>The radius a car turns on across the road, into a driveway or out of one, and the room it needs along the lane it turns from or into at either end of that.</summary>
+        private const double CrossTurn = 6, CrossRoom = 6;
+
+        /// <summary>
+        /// The ways to each door from the other side of its road: the player asked for cars to
+        /// turn left into and out of driveways, as people do, where till then a car could only
+        /// come to a door along that door's own side of the road and leave the way that side
+        /// runs, and went round the block for anything else. On a two-way road with nothing but
+        /// paint down the middle (a line, or a lane for turning), each place gets a way in from
+        /// the lane next to the middle that runs the other way: out of it on a 6 m turn to the
+        /// left, across the lanes on the door's side, and square in to where its own way in has
+        /// turned off the road. A car that backs out backs out along the same line; one that
+        /// leaves forwards gets a line of its own, straight across and round into that lane. A
+        /// door gets this for all its places or none.
+        /// </summary>
+        public static void LayAcross(World world, List<Door> doors)
+        {
+            var byRoad = new Dictionary<int, List<Lane>>();
+            foreach (Lane lane in world.Lanes)
+            {
+                if (lane.Kind != LaneKind.Road || lane.Road < 0) continue;
+                List<Lane> list;
+                if (!byRoad.TryGetValue(lane.Road, out list)) byRoad[lane.Road] = list = new List<Lane>();
+                list.Add(lane);
+            }
+            foreach (Door door in doors)
+            {
+                Lane lane = world.Lanes[door.Lane];
+                List<Lane> road;
+                if (lane.Kind != LaneKind.Road || lane.Divided || door.Side != 1 || !byRoad.TryGetValue(lane.Road, out road)) continue;
+                PathPose at = lane.Path.At(door.S);
+                // The lane that runs the other way next to the middle of the road, on this lane's left.
+                Lane other = null;
+                double near = 0, far = 16;
+                var facing = new List<int>();
+                var facingS = new List<double>();
+                foreach (Lane o in road)
+                {
+                    Projection pr = o.Path.Project(at.X, at.Y);
+                    if (pr.D > 16 || pr.S < 0.5 || pr.S > o.Length - 0.5) continue;
+                    PathPose there = o.Path.At(pr.S);
+                    double same = Math.Cos(there.H - at.H);
+                    if (same > 0.7)
+                    {
+                        // One of the lanes on the door's own side, which a car from over the road has to cross.
+                        facing.Add(o.Id);
+                        facingS.Add(pr.S);
+                    }
+                    else if (same < -0.7 && o.Slot == 0 && pr.D < far && SideOf(at, new Vec(there.X, there.Y)) == -1)
+                    {
+                        other = o;
+                        near = pr.S;
+                        far = pr.D;
+                    }
+                }
+                if (other == null) continue;
+                bool all = true;
+                double first = double.MaxValue, firstOut = near;
+                if (door.Berths == null)
+                {
+                    // Nowhere of its own to stand: it turns off opposite the door, and comes out opposite where it would on its own side.
+                    Projection outAt = other.Path.Project(lane.Path.At(door.OutS).X, lane.Path.At(door.OutS).Y);
+                    first = near;
+                    firstOut = outAt.S;
+                    all = near > CrossRoom && near < other.Length - CrossRoom && outAt.S > CrossRoom && outAt.S < other.Length - CrossRoom;
+                }
+                else
+                {
+                    foreach (Berth berth in door.Berths)
+                    {
+                        if (berth.Cross != null) continue;
+                        if (!CrossIn(berth, lane, other, near)) all = false;
+                        else if (berth.Leave != null && berth.CrossOut == null && !CrossAway(berth, lane, other, near)) all = false;
+                        if (!all) break;
+                    }
+                    if (all)
+                    {
+                        foreach (Berth berth in door.Berths) first = Math.Min(first, berth.CrossS);
+                        firstOut = door.Berths[0].CrossOut != null ? door.Berths[0].CrossOutS : door.Berths[0].CrossS;
+                    }
+                }
+                if (!all)
+                {
+                    if (door.Berths != null) foreach (Berth berth in door.Berths) berth.Cross = berth.CrossOut = null;
+                    continue;
+                }
+                door.Across = other.Id;
+                door.AcrossS = first;
+                door.AcrossOutS = firstOut;
+                door.Facing = facing.ToArray();
+                door.FacingS = facingS.ToArray();
+            }
+        }
+
+        /// <summary>The way in to a place from the lane over the road. False if there is no room for it.</summary>
+        private static bool CrossIn(Berth berth, Lane lane, Lane other, double near)
+        {
+            PathPose q = PoseIn(berth, berth.Turned);
+            double hx = Math.Cos(q.H), hy = Math.Sin(q.H), s, meets;
+            Projection start = other.Path.Project(q.X, q.Y);
+            if (!Meet(other, start.S, q.X, q.Y, -hx, -hy, out s, out meets) || meets < 3) return false;
+            double r = Math.Min(CrossTurn, meets - 0.5), from = s - r;
+            if (from < CrossRoom || s > other.Length - CrossRoom) return false;
+            PathPose p = other.Path.At(from);
+            var turnsIn = new Vec(q.X - hx * (meets - r), q.Y - hy * (meets - r));
+            List<Vec> line = Curve(new Vec(p.X, p.Y), Math.Cos(p.H), Math.Sin(p.H), turnsIn, hx, hy, 10);
+            Straight(line, new Vec(q.X, q.Y));
+            berth.Cross = line.ToArray();
+            berth.CrossAt = Measure(line);
+            berth.CrossS = from;
+            berth.CrossL = lane.Path.Project(q.X, q.Y).S;
+            return true;
+        }
+
+        /// <summary>The way out forwards from a place to the lane over the road. False if there is no room for it.</summary>
+        private static bool CrossAway(Berth berth, Lane lane, Lane other, double near)
+        {
+            PathPose q = PoseOn(berth.Leave, berth.LeaveAt, berth.LeaveHold);
+            double hx = Math.Cos(q.H), hy = Math.Sin(q.H), s, meets;
+            Projection start = other.Path.Project(q.X, q.Y);
+            if (!Meet(other, start.S, q.X, q.Y, hx, hy, out s, out meets) || meets < 3) return false;
+            double r = Math.Min(CrossTurn, meets - 0.5), to = s + r;
+            if (s < CrossRoom || to > other.Length - CrossRoom) return false;
+            PathPose p = other.Path.At(to);
+            var line = new List<Vec> { new Vec(q.X, q.Y) };
+            var turns = new Vec(q.X + hx * (meets - r), q.Y + hy * (meets - r));
+            Straight(line, turns);
+            List<Vec> round = Curve(turns, hx, hy, new Vec(p.X, p.Y), Math.Cos(p.H), Math.Sin(p.H), 10);
+            for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+            berth.CrossOut = line.ToArray();
+            berth.CrossOutAt = Measure(line);
+            berth.CrossOutS = to;
+            berth.CrossOutL = lane.Path.Project(q.X, q.Y).S;
+            return true;
         }
 
         /// <summary>Half the width of the square of ground a lot's building stands on.</summary>
@@ -658,7 +799,7 @@ namespace Traffic.Sim
                     berth.InAt = Measure(line);
                     berth.Stop = berth.InAt[berth.InAt.Length - 1];
                     berth.BackTo = berth.InAt[lead];
-                    berth.Hold = berth.InAt[turned];
+                    berth.Hold = berth.Turned = berth.InAt[turned];
                     berth.OutS = off;
                     berths.Add(berth);
                     Park(place, -ux, -uy);
@@ -710,6 +851,7 @@ namespace Traffic.Sim
                     var line = new List<Vec> { Beside(lane, off, side) };
                     List<Vec> round = Curve(line[0], Math.Cos(from.H), Math.Sin(from.H), at(tTurned, pass), -ux, -uy, 8);
                     for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    int offRoad = line.Count - 1;
                     Straight(line, at(cross + r, pass));
                     round = Curve(at(cross + r, pass), -ux, -uy, at(cross, pass + dir * r), wx * dir, wy * dir, 6);
                     for (int i = 1; i < round.Count; i++) line.Add(round[i]);
@@ -746,6 +888,7 @@ namespace Traffic.Sim
                         var back = Curve(at(backs, aisle), ux, uy, bay.At, bay.Hx, bay.Hy, 6);
                         var berth = new Berth { In = trunk, InAt = trunkAt, Tail = tail.ToArray(), Back = back.ToArray(), Leave = way, LeaveAt = wayAt };
                         berth.Off = trunkAt[onAisle] + ((cross - r) - leaves);
+                        berth.Turned = trunkAt[offRoad];
                         berth.TailAt = Measure(tail);
                         berth.Stop = berth.Off + berth.TailAt[berth.TailAt.Length - 1];
                         berth.BackAt = Measure(back);
@@ -1151,7 +1294,7 @@ namespace Traffic.Sim
                 // unless there is somewhere to turn (below).
                 for (int k = 0; k < door.Berths.Length; k++)
                 {
-                    door.Berths[k] = new Berth { In = drive, InAt = driveAt, Stop = garage ? reached + 0.5 : reached + spots[spots.Count - 1 - k], BackTo = 0, Hold = driveAt[mouth.Entering.Count - 1], OutS = mouth.In };
+                    door.Berths[k] = new Berth { In = drive, InAt = driveAt, Stop = garage ? reached + 0.5 : reached + spots[spots.Count - 1 - k], BackTo = 0, Hold = driveAt[mouth.Entering.Count - 1], Turned = driveAt[mouth.Entering.Count - 1], OutS = mouth.In };
                 }
                 // The lot's own pavement: from where its way leaves the alley.
                 var own = new List<Vec>();

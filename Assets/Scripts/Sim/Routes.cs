@@ -173,6 +173,16 @@ namespace Traffic.Sim
         /// <summary>The same, from a table of times: CostTo's for a way off the map, or CostToLane's for a place along a road.</summary>
         public bool TurnToward(double[] cost, Lane lane, bool allowUTurn, out Turn turn, bool ownLaneOnly = false)
         {
+            return TurnToward(cost, 0, null, 0, lane, allowUTurn, out turn, ownLaneOnly);
+        }
+
+        /// <summary>
+        /// The same, toward whichever of two places is the sooner reached: a door has one on its own side of the road
+        /// and may have another on the far side (Door.Across). plus and secondPlus are the seconds from the start of
+        /// each one's lane to the place itself, and whatever else getting in from there costs.
+        /// </summary>
+        public bool TurnToward(double[] cost, double plus, double[] second, double secondPlus, Lane lane, bool allowUTurn, out Turn turn, bool ownLaneOnly = false)
+        {
             turn = Turn.Straight;
             if (lane.Connectors == null && lane.ApproachTurns == null) return false;
             List<int> lanes;
@@ -187,7 +197,9 @@ namespace Traffic.Sim
                     int c = other.Connectors[t];
                     if (c < 0 || (!allowUTurn && t == (int)Turn.UTurn)) continue;
                     Lane conn = world.Lanes[c];
-                    double total = Time(conn) + cost[conn.Next] + (id == lane.Id ? 0 : 0.5);
+                    double onward = cost[conn.Next] + plus;
+                    if (second != null) onward = Math.Min(onward, second[conn.Next] + secondPlus);
+                    double total = Time(conn) + onward + (id == lane.Id ? 0 : 0.5);
                     if (total < best)
                     {
                         best = total;

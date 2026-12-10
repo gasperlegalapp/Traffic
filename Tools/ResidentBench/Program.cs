@@ -146,6 +146,12 @@ public static class Program
             if (door.Garage) garages++;
             if (door.Bays) carParks++;
             if (door.Berths[0].Leave != null) svg.Append("<polyline points='" + points(door.Berths[0].Leave) + "' fill='none' stroke='#e0483f' stroke-width='1' stroke-dasharray='4 3'/>");
+            // The ways across the road: in from the far lane to each place (green), and out forwards to it (orange).
+            foreach (Berth across in door.Berths)
+            {
+                if (across.Cross != null) svg.Append("<polyline points='" + points(across.Cross) + "' fill='none' stroke='#18a058' stroke-width='0.9'/>");
+                if (across.CrossOut != null) svg.Append("<polyline points='" + points(across.CrossOut) + "' fill='none' stroke='#e08a1e' stroke-width='0.9'/>");
+            }
             if (door.Bays) svg.Append("<polyline points='" + points(door.Berths[0].In) + "' fill='none' stroke='#1d4f9a' stroke-width='1' stroke-dasharray='2 3'/>");
             if (door.Garage) continue;
             int open = Driveways.Open(world.Lots[door.Lot], door);

@@ -108,6 +108,8 @@ namespace Traffic.Sim
         public double LcDur = 1;
         /// <summary>Lane the car is still partly in, and its position there relative to S.</summary>
         public int GhostLane = -1;
+        /// <summary>The lane a car changing lanes is moving out of, until it is right out of it (its ghost there goes halfway over).</summary>
+        public int LcOut = -1;
         public double GhostOff;
         public double LcCooldownUntil;
         public double NextLcCheck;
@@ -170,6 +172,24 @@ namespace Traffic.Sim
         /// </summary>
         public int Resident = -1, Door = -1;
         public bool DoorAhead;
+        /// <summary>
+        /// Coming to its door from over the road: the place there that is being kept for it (-2 until it is near enough to
+        /// be given one, -1 for none), how long it has stood in the road waiting for a gap to turn across, and whether it
+        /// has given that up and is going round to come at the door from its own side.
+        /// </summary>
+        public int Berth = -2;
+        public double AcrossWait;
+        public bool NoAcross;
+        /// <summary>
+        /// Coming out of a driveway across the road. As far as the traffic goes it is standing in the lane it is coming
+        /// into, where the drivers behind can see it and stop for it; where it really is, is so far along this line
+        /// (backing along it toward its start, or driving forwards to its end).
+        /// </summary>
+        public Vec[] CrossLine;
+        public double[] CrossLineAt;
+        public double CrossAlong, CrossSpeed;
+        /// <summary>The door it is coming out of across the road (-1 if it is not).</summary>
+        public int CrossFrom = -1;
         /// <summary>Standing on a lot with nobody in it (one of Simulation.OffRoad): no brake lights, and no lights after dark.</summary>
         public bool Parked;
         /// <summary>Dropping back to get in behind someone in the lane this driver needs: no faster than this, until then (Simulation.DropBack).</summary>
@@ -754,9 +774,8 @@ namespace Traffic.Sim
             {
                 // With no room left to move over (it has just pulled out close to the junction), the best of what its own lane allows.
                 bool tight = car.Lane == lane.Id && lane.Connectors != null && lane.Length - car.S - NetworkBuilder.SolidLine < 40;
-                double[] cost = Routes.CostToLane(Doors[car.Door].Lane);
-                if (tight && Routes.TurnToward(cost, lane, car.Vehicle.CanUTurn, out toward, true)) return toward;
-                if (Routes.TurnToward(cost, lane, car.Vehicle.CanUTurn, out toward)) return toward;
+                if (tight && TurnToDoor(car, lane, out toward, true)) return toward;
+                if (TurnToDoor(car, lane, out toward)) return toward;
             }
             double total = 0;
             // A truck cannot get round a U-turn.
@@ -1026,6 +1045,13 @@ namespace Traffic.Sim
         /// <summary>Decide this car's acceleration for the step from what its driver can see.</summary>
         private void Perceive(Car car)
         {
+            if (car.CrossLine != null)
+            {
+                // Still on its way out of a driveway across the road: nothing to decide until it is in its lane.
+                car.ANext = 0;
+                car.State = CarState.Merge;
+                return;
+            }
             Derived d = DeriveFor(car);
             DriverParams drv = car.Drv;
             Lane lane = Lanes[car.Lane];
@@ -1146,7 +1172,7 @@ namespace Traffic.Sim
                 }
                 double room = lane.Length - car.S - half - NetworkBuilder.SolidLine - LaneHoldShort;
                 Turn other;
-                if (room > -1.5 && car.HoldFor < LaneHoldPatience && !Routes.TurnToward(Routes.CostToLane(Doors[car.Door].Lane), lane, car.Vehicle.CanUTurn, out other, true))
+                if (room > -1.5 && car.HoldFor < LaneHoldPatience && !TurnToDoor(car, lane, out other, true))
                 {
                     StopFor(room, Binding.End);
                     if (car.V < 0.5 && room < 2) car.HoldFor += Dt;
@@ -1156,6 +1182,9 @@ namespace Traffic.Sim
             Binding jsKind;
             scareSeen = false;
             if (JunctionStop(car, lane, d, v0, out jsDist, out jsKind)) StopFor(jsDist, jsKind);
+            // Come to its door from over the road, it stands in its lane until there is a gap to turn across.
+            double crossAt;
+            if (car.Door >= 0 && WaitsToCross(car, out crossAt)) StopFor(crossAt, Binding.Yield);
 
             // School buses (Ohio Revised Code 4511.75).
             if (car.Vehicle.Kind == VehicleKind.SchoolBus)
@@ -1331,7 +1360,7 @@ namespace Traffic.Sim
             if (!car.Signals) car.Blinker = 0;
             else if (car.ChangingLanes) car.Blinker = car.LcFrom > 0 ? -1 : 1;
             else if (car.WantSide != 0 && car.Urgency > 0.1) car.Blinker = car.WantSide;
-            else if (car.Door >= 0 && car.DoorAhead && ToDoor(car) < 30) car.Blinker = Doors[car.Door].Side;
+            else if (car.Door >= 0 && car.DoorAhead && DoorSignal(car)) { }
             else
             {
                 Turn turn = Turn.Straight;
@@ -1900,7 +1929,7 @@ namespace Traffic.Sim
                     car.Urgency = 0;
                     continue;
                 }
-                if (Time < car.NextLcCheck) continue;
+                if (Time < car.NextLcCheck || car.CrossLine != null) continue;
                 car.NextLcCheck = Time + 0.4 * (1 - 0.5 * car.Drv.Weave);
                 Derived d = DeriveFor(car);
                 double half = car.Len / 2;
@@ -1928,11 +1957,22 @@ namespace Traffic.Sim
                         // Too late, or no such lane: take what this one allows. A driver on the way to a door takes the best
                         // of that, which is never the way off the map while there is another.
                         Turn instead;
-                        if (car.Door >= 0 && Routes.TurnToward(Routes.CostToLane(Doors[car.Door].Lane), lane, car.Vehicle.CanUTurn, out instead, true)) car.Turn = instead;
+                        if (car.Door >= 0 && TurnToDoor(car, lane, out instead, true)) car.Turn = instead;
                         else car.Turn = PlannedConn(car, lane).Turn;
                         need = 0;
                     }
                     else urgency = Geo.Clamp(1 - toSolid / insistOver, 0, 1);
+                }
+                // Coming up to a door on the far side of the road: into the lane next to the middle to turn across from, and stay there.
+                bool forDoor = false;
+                if (need == 0 && car.Door >= 0 && NearsDoorAcross(car))
+                {
+                    forDoor = true;
+                    if (lane.Lefts.Count > 0)
+                    {
+                        need = -1;
+                        urgency = 0.7;
+                    }
                 }
                 // Stuck behind a wreck: any way round will do, even across a solid line or into a lane for a different turn.
                 bool blocked = car.BlockedAhead;
@@ -1943,6 +1983,7 @@ namespace Traffic.Sim
                 }
                 car.WantSide = urgency > 0.05 ? need : 0;
                 car.Urgency = need != 0 ? urgency : 0;
+                if (forDoor && need == 0) continue;
 
                 if (!blocked && lane.Connectors != null && World.Nodes[lane.Node].Controlled && remaining < NetworkBuilder.SolidLine) continue;
                 // Nobody changes lanes in the first few meters of a road, except out of a lane that ends: such a lane can
@@ -2081,6 +2122,7 @@ namespace Traffic.Sim
             Lane t = target.Lane;
             double s = target.S;
             car.GhostLane = car.Lane;
+            car.LcOut = car.Lane;
             car.GhostOff = car.S - s;
             car.Lane = t.Id;
             car.S = s;
@@ -2185,6 +2227,43 @@ namespace Traffic.Sim
                     }
                     continue;
                 }
+                if (car.CrossLine != null)
+                {
+                    // Coming out across the road: along its line, until it is in its lane.
+                    double end = car.CrossSpeed > 0 ? car.CrossLineAt[car.CrossLineAt.Length - 1] : 0;
+                    car.CrossAlong += car.CrossSpeed * Dt;
+                    bool there = car.CrossSpeed > 0 ? car.CrossAlong >= end : car.CrossAlong <= end;
+                    if (there) car.CrossAlong = end;
+                    car.V = car.A = 0;
+                    PathPose across = Driveways.PoseOn(car.CrossLine, car.CrossLineAt, car.CrossAlong);
+                    car.X = across.X;
+                    car.Y = across.Y;
+                    car.H = across.H;
+                    // Whichever lane on its own side of the road it is in just now, the traffic in that lane sees it in the way.
+                    // (From the moment it sets out, while it is still on the lot's side of them: somebody pulling out of the next
+                    // driveway into the lane it was about to cross met it there at walking pace.)
+                    car.GhostLane = -1;
+                    if (!there && car.CrossFrom >= 0 && car.CrossFrom < Doors.Count && Doors[car.CrossFrom].Facing != null)
+                    {
+                        // Until it is nearer the middle of its own lane than any of theirs.
+                        double nearest = Math.Sqrt((car.X - car.Cx) * (car.X - car.Cx) + (car.Y - car.Cy) * (car.Y - car.Cy));
+                        foreach (int id in Doors[car.CrossFrom].Facing)
+                        {
+                            Projection on = Lanes[id].Path.Project(car.X, car.Y);
+                            if (on.D >= nearest || on.S <= 0 || on.S >= Lanes[id].Length) continue;
+                            nearest = on.D;
+                            car.GhostLane = id;
+                            car.GhostOff = on.S - car.S;
+                        }
+                    }
+                    if (there)
+                    {
+                        car.CrossLine = null;
+                        car.CrossFrom = -1;
+                        UpdatePose(car);
+                    }
+                    continue;
+                }
                 car.A = car.ANext;
                 if (Noisy && car.A < -5.5 && car.V > 7 && Time >= car.NextChirp)
                 {
@@ -2215,7 +2294,7 @@ namespace Traffic.Sim
                     car.Lat = car.LcFrom * (1 - f * f * (3 - 2 * f));
                     yaw = Math.Atan2(-(car.Lat - before) / Dt, Math.Max(car.V, 3));
                     if (f >= 0.5) car.GhostLane = -1;
-                    if (f >= 1) car.Lat = 0;
+                    if (f >= 1) { car.Lat = 0; car.LcOut = -1; }
                 }
 
                 Lane lane = Lanes[car.Lane];

@@ -32,6 +32,26 @@ namespace Traffic.Sim
         public double LeaveFrom, LeaveHold;
         /// <summary>How far along the door's lane the car comes out on to the road.</summary>
         public double OutS;
+        /// <summary>How far along In the turn off the road ends, and the way runs square into the lot.</summary>
+        public double Turned;
+        /// <summary>
+        /// The way in from the other side of the road (Door.Across): out of that lane at CrossS
+        /// along it, round to the left across the lanes that come the other way, and square in to
+        /// meet In at Turned. A car that backs out the way it came in (no Back) backs out along
+        /// this too, which leaves it in that lane, facing the way it runs. Null where there is none.
+        /// </summary>
+        public Vec[] Cross;
+        public double[] CrossAt;
+        public double CrossS;
+        /// <summary>How far along the door's own lane the way across crosses it (and CrossOutL for the way out forwards).</summary>
+        public double CrossL, CrossOutL;
+        /// <summary>
+        /// For a place left forwards (Leave): the way out to the other side of the road, from
+        /// LeaveHold along Leave, straight across and round to the left into that lane at CrossOutS.
+        /// </summary>
+        public Vec[] CrossOut;
+        public double[] CrossOutAt;
+        public double CrossOutS;
     }
 
     /// <summary>A strip of pavement that is a lot's own: a driveway from the road to where its cars stand, or the way round to its car park.</summary>
@@ -69,6 +89,20 @@ namespace Traffic.Sim
         public bool Bays;
         /// <summary>There is nowhere on the lot to stand: a car goes in out of sight where its one place is, as into a garage, and any number may.</summary>
         public bool Garage;
+        /// <summary>
+        /// Turning left across the road. On a two-way road with nothing but paint down the middle a
+        /// car may also come to this door from the other side: Across is the lane that runs the
+        /// other way next to the middle of the road (-1 where there is a median, the road is
+        /// one-way, or there is no room), AcrossS how far along it a car turns off for the door
+        /// (the first of the places it could be turning off for; each place has its own, Berth.CrossS)
+        /// and AcrossOutS where a car with no place of its own comes out into it. Facing lists the
+        /// lanes it has to cross, the ones on the door's own side, and FacingS how far along each
+        /// the crossing is.
+        /// </summary>
+        public int Across = -1;
+        public double AcrossS, AcrossOutS;
+        public int[] Facing;
+        public double[] FacingS;
 
         public int Places => Berths == null ? 0 : Berths.Length;
     }
@@ -118,6 +152,9 @@ namespace Traffic.Sim
         /// Off the map and turning round to come back in: the lane it will come in by (-1 while it is not), when, and what
         /// its car was (the driver, the door it is making for, when it set out).
         /// </summary>
+        /// <summary>Leaving by turning left across the road (Door.Across), and since when it has been waiting for a gap to do it (-1 if it is not).</summary>
+        public bool OutAcross;
+        public double CrossSince = -1;
         public int ComesBack = -1;
         public double ComesBackAt, SetOut;
         public DriverParams Driver;
@@ -458,7 +495,8 @@ namespace Traffic.Sim
         private static void Stand(Resident r, Door door)
         {
             Berth b = door.Berths[r.Spot];
-            PathPose p = r.Roll == 2 ? Driveways.PoseOn(b.Leave, b.LeaveAt, r.Along)
+            PathPose p = r.Roll == 3 ? Driveways.PoseOn(b.Cross, b.CrossAt, r.Along)
+                : r.Roll == 2 ? Driveways.PoseOn(b.Leave, b.LeaveAt, r.Along)
                 : r.Roll < 0 && b.Back != null ? Driveways.PoseOn(b.Back, b.BackAt, r.Along)
                 : Driveways.PoseIn(b, r.Along);
             Car c = r.Standing;
@@ -538,6 +576,7 @@ namespace Traffic.Sim
                         continue;
                     }
                     // Its car left the road somewhere other than its door: off the map by a wrong turn, or on a tow truck.
+                    GiveUpPlace(r.Car);
                     ResidentsLost++;
                     r.Car = null;
                     r.State = ResidentState.Home;
@@ -548,6 +587,20 @@ namespace Traffic.Sim
                 }
                 bool leaving = r.State == ResidentState.Home;
                 Door from = Doors[leaving ? r.Home : r.Place];
+                // Turning in from over the road: round across the lanes on the door's side, to where its own way in runs square into the lot.
+                if (r.Roll == 3)
+                {
+                    Berth over = from.Berths[r.Spot];
+                    double length = over.CrossAt[over.CrossAt.Length - 1];
+                    r.Along += RollIn * Dt;
+                    if (r.Along >= length)
+                    {
+                        r.Along = over.Turned + (r.Along - length);
+                        r.Roll = 1;
+                    }
+                    Stand(r, from);
+                    continue;
+                }
                 // Rolling in along the driveway to its place.
                 if (r.Roll == 1)
                 {
@@ -583,6 +636,16 @@ namespace Traffic.Sim
                     r.Next = to;
                     r.Leaving = true;
                     r.Going = false;
+                    // Which way out: the way its own side of the road runs, or left across the road, whichever gets there sooner.
+                    r.OutAcross = false;
+                    r.CrossSince = -1;
+                    if (from.Across >= 0 && LeftTurns)
+                    {
+                        Berth mine = r.Spot >= 0 ? from.Berths[r.Spot] : null;
+                        double right = TimeFrom(from.Lane, mine != null ? mine.OutS : from.OutS, Doors[to]);
+                        double left = LeftOut + TimeFrom(from.Across, CrossOutAt(from, mine), Doors[to]);
+                        r.OutAcross = left < right;
+                    }
                     if (r.Spot >= 0)
                     {
                         // Back out the way it came in, or out to where it can turn. A place at a business is free for the next to come; one at home is kept.
@@ -602,6 +665,29 @@ namespace Traffic.Sim
                     if (berth.Back == null && !r.Going && next < berth.Hold && r.Along >= berth.Hold - 1e-9)
                     {
                         if (Time < r.Until) continue;
+                        if (r.OutAcross)
+                        {
+                            // Backing out across the road: it needs both ways clear for as long as that takes.
+                            double length = berth.CrossAt[berth.CrossAt.Length - 1];
+                            if (Cars.Count < MaxCars && CrossOutClear(from, berth.CrossL, berth.CrossS, length / RollOut, r))
+                            {
+                                Car out_ = PutOnRoad(i, r, from, from.Across, berth.CrossS, 0, leaving);
+                                out_.CrossLine = berth.Cross;
+                                out_.CrossLineAt = berth.CrossAt;
+                                out_.CrossAlong = length;
+                                out_.CrossSpeed = -RollOut;
+                                SetsOutAcross(out_, from, leaving ? r.Home : r.Place, berth.CrossL);
+                                onRoad++;
+                                continue;
+                            }
+                            if (!GivesUpCrossing(r, from, outS))
+                            {
+                                r.Along = berth.Hold;
+                                r.Standing.V = 0;
+                                r.Until = Time + 0.5;
+                                continue;
+                            }
+                        }
                         if (Cars.Count >= MaxCars || !DoorClear(from, outS, PullOut))
                         {
                             r.Along = berth.Hold;
@@ -636,6 +722,29 @@ namespace Traffic.Sim
                     if (!r.Going && next > berth.LeaveHold && r.Along <= berth.LeaveHold + 1e-9)
                     {
                         if (Time < r.Until) continue;
+                        if (r.OutAcross)
+                        {
+                            // Out across the road, forwards: both ways clear for as long as it takes.
+                            double across = berth.CrossOutAt[berth.CrossOutAt.Length - 1];
+                            if (Cars.Count < MaxCars && CrossOutClear(from, berth.CrossOutL, berth.CrossOutS, across / RollIn, r))
+                            {
+                                Car out_ = PutOnRoad(i, r, from, from.Across, berth.CrossOutS, 0, leaving);
+                                out_.CrossLine = berth.CrossOut;
+                                out_.CrossLineAt = berth.CrossOutAt;
+                                out_.CrossAlong = 0;
+                                out_.CrossSpeed = RollIn;
+                                SetsOutAcross(out_, from, leaving ? r.Home : r.Place, berth.CrossOutL);
+                                onRoad++;
+                                continue;
+                            }
+                            if (!GivesUpCrossing(r, from, outS))
+                            {
+                                r.Along = berth.LeaveHold;
+                                r.Standing.V = 0;
+                                r.Until = Time + 0.5;
+                                continue;
+                            }
+                        }
                         if (Cars.Count >= MaxCars || !DoorClear(from, outS, PullOut))
                         {
                             r.Along = berth.LeaveHold;
@@ -662,34 +771,300 @@ namespace Traffic.Sim
                 }
                 // Beside the road: wait for a gap.
                 if (Time < r.Until) continue;
+                if (r.OutAcross && berth == null)
+                {
+                    // With no place of its own to come out of, it comes out at the roadside: over the road, if both ways are clear.
+                    if (Cars.Count < MaxCars && CrossOutClear(from, from.OutS, from.AcrossOutS, 2.5, r))
+                    {
+                        PutOnRoad(i, r, from, from.Across, from.AcrossOutS, -1.0, leaving);
+                        onRoad++;
+                        continue;
+                    }
+                    if (!GivesUpCrossing(r, from, outS))
+                    {
+                        r.Until = Time + 0.5;
+                        continue;
+                    }
+                }
                 if (Cars.Count >= MaxCars || !DoorClear(from, outS, 0))
                 {
                     r.Until = Time + 0.5;
                     continue;
                 }
-                Car car = AddCar(from.Lane, outS, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation), null, VehicleKind.Car, r.Id);
                 // It comes out from beside the road and into its lane, as a car changing lanes comes over.
-                car.Lat = car.LcFrom = from.Side * DoorAside;
-                car.LcT = 0;
-                car.LcDur = 2.5;
-                car.Resident = i;
-                car.Door = r.Next;
-                car.Born = Time;
-                car.Turn = PickTurn(car, Lanes[car.Lane]);
-                UpdatePose(car);
-                byLane[from.Lane].Add(car);
-                Hide(i);
-                r.Car = car;
-                r.Spot = -1;
-                r.Leaving = false;
-                r.Going = false;
-                r.Place = leaving ? r.Next : r.Place;
-                r.Began = Time;
-                r.Ideal = DriveTime(from, Doors[r.Next]);
-                r.State = leaving ? ResidentState.Out : ResidentState.Back;
+                PutOnRoad(i, r, from, from.Lane, outS, from.Side * DoorAside, leaving);
                 onRoad++;
             }
             ResidentsOut = onRoad;
+        }
+
+        /// <summary>Set a resident's car on the road as it leaves a door: in a lane, so far along it, so far to one side of its middle (which it then comes in from as a car changing lanes does).</summary>
+        private Car PutOnRoad(int index, Resident r, Door from, int lane, double s, double lat, bool leaving)
+        {
+            Car car = AddCar(lane, s, 0, Vary(ArrivalDriver ?? DriverParams.Normal, ArrivalVariation), null, VehicleKind.Car, r.Id);
+            if (lat != 0)
+            {
+                car.Lat = car.LcFrom = lat;
+                car.LcT = 0;
+                car.LcDur = 2.5;
+            }
+            car.Resident = index;
+            car.Door = r.Next;
+            car.Born = Time;
+            car.Turn = PickTurn(car, Lanes[car.Lane]);
+            UpdatePose(car);
+            if (!byLaneBuilt) SortByLane();
+            else
+            {
+                byLane[lane].Add(car);
+                byLaneUsed.Add(lane);
+            }
+            if (lane != from.Lane) LeftTurnsOut++;
+            Hide(index);
+            r.Car = car;
+            r.Spot = -1;
+            r.Roll = 0;
+            r.Leaving = false;
+            r.Going = false;
+            r.OutAcross = false;
+            r.CrossSince = -1;
+            r.Place = leaving ? r.Next : r.Place;
+            r.Began = Time;
+            r.Ideal = DriveTime(from, Doors[r.Next]);
+            r.State = leaving ? ResidentState.Out : ResidentState.Back;
+            return car;
+        }
+
+        /// <summary>
+        /// Turning left across the road, into a driveway and out of one: how many times each has
+        /// been done, and how many times a driver gave it up for want of a gap (and went the long
+        /// way round, or out the way their own side runs).
+        /// </summary>
+        public int LeftTurnsIn, LeftTurnsOut, LeftTurnsGivenUp;
+        /// <summary>Whether anybody turns across the road at a driveway at all. Off, a door is only come to and left on its own side, as it was before.</summary>
+        public bool LeftTurns = true;
+        /// <summary>What a driver reckons a turn across the road costs over one on their own side, seconds: the wait for a gap.</summary>
+        public const double LeftIn = 5, LeftOut = 7;
+        /// <summary>How long a driver waits for a gap to turn across before going another way, where there is one: standing in the road to turn in, and on the lot to come out.</summary>
+        public const double LeftInPatience = 25, LeftOutPatience = 12;
+        /// <summary>How long turning in across the road takes, from leaving the lane to being clear of the lanes crossed, seconds.</summary>
+        private const double CrossInTime = 3;
+
+        /// <summary>
+        /// A car has set out from a door across the road. It is in the lane it is making for, as far as the traffic goes;
+        /// in the lane it is about to cross it is seen as well, at the place it will cross, from this moment on.
+        /// </summary>
+        private void SetsOutAcross(Car car, Door from, int door, double alongDoorLane)
+        {
+            car.CrossFrom = door;
+            car.GhostLane = from.Lane;
+            PathPose there = Driveways.PoseOn(car.CrossLine, car.CrossLineAt, car.CrossAlong);
+            car.X = there.X;
+            car.Y = there.Y;
+            car.H = there.H;
+            car.GhostOff = alongDoorLane - car.S;
+            if (byLaneBuilt)
+            {
+                byLane[from.Lane].Add(car);
+                byLaneUsed.Add(from.Lane);
+            }
+        }
+
+        /// <summary>Where along the lane over the road a car from a place (or from a door with none) comes out into it.</summary>
+        private static double CrossOutAt(Door door, Berth berth)
+        {
+            return berth == null ? door.AcrossOutS : berth.Back != null ? berth.CrossOutS : berth.CrossS;
+        }
+
+        /// <summary>A resident waiting on the lot for a gap to come out across the road has waited long enough, and can go the way its own side runs instead.</summary>
+        private bool GivesUpCrossing(Resident r, Door from, double outS)
+        {
+            if (r.CrossSince < 0) r.CrossSince = Time;
+            if (Time - r.CrossSince < LeftOutPatience) return false;
+            if (double.IsInfinity(TimeFrom(from.Lane, outS, Doors[r.Next]))) return false;
+            r.OutAcross = false;
+            r.CrossSince = -1;
+            LeftTurnsGivenUp++;
+            return true;
+        }
+
+        /// <summary>
+        /// Whether the lanes on a door's own side of the road are clear to be crossed, where the
+        /// way across crosses them (so far along the door's lane), for so many seconds: nobody in
+        /// the way, and nobody who would get there in that time or have to brake for it. A car
+        /// standing in the way is only in the way if it is right on the line.
+        /// </summary>
+        private bool CrossClear(Door door, double alongDoorLane, double seconds, Car self, double waited)
+        {
+            if (!byLaneBuilt) SortByLane();
+            for (int k = 0; k < door.Facing.Length; k++)
+            {
+                int id = door.Facing[k];
+                double line = door.FacingS[k] + (alongDoorLane - door.S);
+                foreach (Car c in byLane[id])
+                {
+                    if (c == self) continue;
+                    double at;
+                    if (c.Lane == id) at = c.S;
+                    else if (c.GhostLane == id) at = c.S + c.GhostOff;
+                    else
+                    {
+                        Lane on = Lanes[c.Lane];
+                        if (on.Kind != LaneKind.Connector || on.Next != id) continue;
+                        at = c.S - on.Length;
+                    }
+                    double before = line - at;
+                    if (c.CrossLine != null)
+                    {
+                        // Somebody else coming out across the road hereabouts: not until they are done.
+                        if (Math.Abs(before) < 14) return false;
+                        continue;
+                    }
+                    if (c.V < 0.5)
+                    {
+                        // Standing: a queue can be crossed where there is a gap in it. And two drivers each waiting to turn across
+                        // the other's bows would wait for ever: after a long while the one in the way is not counted.
+                        if (Math.Abs(before) < c.Len / 2 + 2.5 && !(c.AcrossWait > 0 && waited > 40)) return false;
+                        continue;
+                    }
+                    if (before < 0 ? -before < c.Len / 2 + 5 : before < c.Len / 2 + 5 + c.V * (seconds + 1.5) + c.V * c.V / 8) return false;
+                }
+                // And whoever is on the road before it, coming up to turn or carry on into this lane: on an avenue they can
+                // be a block away and here before the crossing is done.
+                foreach (int pred in Lanes[id].Preds)
+                {
+                    Lane conn = Lanes[pred];
+                    if (conn.Kind != LaneKind.Connector || conn.From < 0) continue;
+                    Lane up = Lanes[conn.From];
+                    foreach (Car c in byLane[up.Id])
+                    {
+                        if (c == self || c.Lane != up.Id || c.V < 0.5 || PlannedConn(c, up) != conn) continue;
+                        double before = line + conn.Length + (up.Length - c.S);
+                        if (before < c.Len / 2 + 5 + c.V * (seconds + 1.5) + c.V * c.V / 8) return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Whether a car can come out across the road: the lanes on its own side clear to cross, and the lane over the road clear to come into, for as long as it takes.</summary>
+        private bool CrossOutClear(Door door, double alongDoorLane, double into, double seconds, Resident r)
+        {
+            double waited = r.CrossSince < 0 ? 0 : Time - r.CrossSince;
+            // (The lane over the road only has to be clear to come into now: the car is set in it at once, standing, for
+            // those behind to see, while it makes its way over. Set down at the end of that instead, it was set down
+            // on top of whoever had come along meanwhile: twelve wrecks an hour in a quiet town.)
+            return CrossClear(door, alongDoorLane, seconds, null, waited) && LaneClear(door.Across, into, 0);
+        }
+
+        /// <summary>Whether a car is nearing its door on the far side of the road, where it will turn across: it wants the lane next to the middle.</summary>
+        private bool NearsDoorAcross(Car car)
+        {
+            bool across;
+            double to = ToDoor(car, out across);
+            return across && to > 0 && to < 150;
+        }
+
+        /// <summary>The turn signal for a door coming up: on the side it is on, which for a door over the road is the left. False if it is not near yet.</summary>
+        private bool DoorSignal(Car car)
+        {
+            bool across;
+            double to = ToDoor(car, out across);
+            if (double.IsNaN(to) || to >= 30) return false;
+            car.Blinker = across ? -1 : Doors[car.Door].Side;
+            return true;
+        }
+
+        /// <summary>The turn to take at the end of a lane for a car's door, by whichever side of the door's road is sooner reached.</summary>
+        private bool TurnToDoor(Car car, Lane lane, out Turn turn, bool ownLaneOnly = false)
+        {
+            Door door = Doors[car.Door];
+            double[] cost = Routes.CostToLane(door.Lane);
+            if (door.Across < 0 || car.NoAcross || !LeftTurns) return Routes.TurnToward(cost, lane, car.Vehicle.CanUTurn, out turn, ownLaneOnly);
+            Lane own = Lanes[door.Lane], over = Lanes[door.Across];
+            return Routes.TurnToward(cost, door.S / Math.Max(own.SpeedLimit, 1), Routes.CostToLane(door.Across), door.AcrossS / Math.Max(over.SpeedLimit, 1) + LeftIn, lane, car.Vehicle.CanUTurn, out turn, ownLaneOnly);
+        }
+
+        /// <summary>
+        /// A car that has come to its door from over the road and has no gap to turn across yet:
+        /// it stops in its lane where it will turn, so far ahead, and waits. Near enough, it is
+        /// given the place on the lot it will turn in to, since each has its own way across.
+        /// After a good while with no gap it gives up and goes round, where there is a way round.
+        /// </summary>
+        private bool WaitsToCross(Car car, out double to)
+        {
+            bool across;
+            to = ToDoor(car, out across);
+            if (!across || !car.DoorAhead || to > 40)
+            {
+                car.AcrossWait = 0;
+                return false;
+            }
+            Door door = Doors[car.Door];
+            if (car.Berth == -2)
+            {
+                KeepPlace(car);
+                to = ToDoor(car, out across);
+            }
+            if (to > 10 || to < -4) return false;
+            if (CrossClear(door, CrossingAt(door, car.Berth), CrossInTime, car, car.AcrossWait))
+            {
+                return false;
+            }
+            if (car.V < 0.5 && to < 3)
+            {
+                // With somebody held up behind, the wait counts three times over: a driver does not sit there for long with a queue at their back.
+                Neighbor behind = FollowerIn(Lanes[car.Lane], car.S, car);
+                car.AcrossWait += Dt * (behind != null && behind.Gap < 12 && behind.Car.V < 1 ? 3 : 1);
+            }
+            Turn round;
+            Lane here = Lanes[car.Lane];
+            // (Another way: by a turn at the end of this road, or, on a road that runs off the map, out and back in again.)
+            bool another = Routes.TurnToward(Routes.CostToLane(door.Lane), here, car.Vehicle.CanUTurn, out round)
+                || (here.Connectors == null && Routes.TurnBack[here.Id] >= 0 && !double.IsInfinity(Routes.CostToLane(door.Lane)[Routes.TurnBack[here.Id]]));
+            if (car.AcrossWait > LeftInPatience && another)
+            {
+                // No gap, and a queue behind: on, and round to the door's own side.
+                GiveUpPlace(car);
+                car.NoAcross = true;
+                car.DoorAhead = false;
+                car.AcrossWait = 0;
+                car.Turn = PickTurn(car, Lanes[car.Lane]);
+                LeftTurnsGivenUp++;
+                return false;
+            }
+            to = Math.Max(to, 0);
+            return true;
+        }
+
+        /// <summary>How far along a door's own lane the way across to one of its places crosses it.</summary>
+        private static double CrossingAt(Door door, int berth)
+        {
+            return berth >= 0 && door.Berths != null ? door.Berths[berth].CrossL : door.S;
+        }
+
+        /// <summary>Keep a place at its door for a car that is about to turn across the road to it: its own at home, or the first free at a business.</summary>
+        private void KeepPlace(Car car)
+        {
+            car.Berth = -1;
+            if (car.Resident < 0 || car.Resident >= Residents.Count) return;
+            Resident r = Residents[car.Resident];
+            if (r.Car != car) return;
+            if (r.State == ResidentState.Back) car.Berth = r.HomeSpot;
+            else
+            {
+                car.Berth = FreePlace(car.Door);
+                if (car.Berth >= 0 && !Doors[car.Door].Garage) placeTaken[car.Door][car.Berth] = car.Resident;
+            }
+            if (Doors[car.Door].Garage) car.Berth = -1;
+        }
+
+        /// <summary>Let go of the place kept for a car at a business, when it is not going to turn in there after all.</summary>
+        private void GiveUpPlace(Car car)
+        {
+            if (car.Berth >= 0 && car.Resident >= 0 && car.Resident < Residents.Count && Residents[car.Resident].State == ResidentState.Out
+                && car.Door >= 0 && car.Berth < placeTaken[car.Door].Length && placeTaken[car.Door][car.Berth] == car.Resident) placeTaken[car.Door][car.Berth] = -1;
+            car.Berth = -2;
         }
 
         /// <summary>How many times a resident has gone off the map to turn round and come back in.</summary>
@@ -740,13 +1115,29 @@ namespace Traffic.Sim
             return -1;
         }
 
-        /// <summary>The seconds from one door to another on empty roads. Infinity if there is no way.</summary>
+        /// <summary>
+        /// The seconds from one door to another on empty roads. Infinity if there is no way. Out
+        /// of the first by whichever side of its road is the sooner, and in to the second the
+        /// same, with what a turn across the road costs counted in.
+        /// </summary>
         public double DriveTime(Door from, Door to)
         {
-            Lane a = Lanes[from.Lane], b = Lanes[to.Lane];
-            if (from.Lane == to.Lane && to.S > from.OutS) return (to.S - from.OutS) / Math.Max(a.SpeedLimit, 1);
+            double best = TimeFrom(from.Lane, from.OutS, to);
+            if (from.Across >= 0 && LeftTurns) best = Math.Min(best, LeftOut + TimeFrom(from.Across, from.AcrossOutS, to));
+            return best;
+        }
+
+        /// <summary>The seconds from a place on a lane to a door, by whichever side of the door's road is the sooner reached.</summary>
+        private double TimeFrom(int laneId, double s, Door to)
+        {
+            Lane a = Lanes[laneId], own = Lanes[to.Lane];
+            double speed = Math.Max(a.SpeedLimit, 1), best = double.PositiveInfinity;
+            if (laneId == to.Lane && to.S > s) best = (to.S - s) / speed;
+            bool over = to.Across >= 0 && LeftTurns;
+            if (over && laneId == to.Across && to.AcrossS > s) best = Math.Min(best, (to.AcrossS - s) / speed + LeftIn);
             // To the end of its own lane, by the best turn there to the start of the other's, and along that to the door.
-            double[] cost = Routes.CostToLane(to.Lane);
+            double[] cost = Routes.CostToLane(to.Lane), other = over ? Routes.CostToLane(to.Across) : null;
+            double plus = to.S / Math.Max(own.SpeedLimit, 1), otherPlus = other != null ? to.AcrossS / Math.Max(Lanes[to.Across].SpeedLimit, 1) + LeftIn : 0;
             double onward = double.PositiveInfinity;
             if (a.Connectors != null)
             {
@@ -754,12 +1145,18 @@ namespace Traffic.Sim
                 {
                     if (c < 0) continue;
                     Lane conn = Lanes[c];
-                    onward = Math.Min(onward, conn.Length / Math.Max(conn.SpeedLimit, 1) + cost[conn.Next]);
+                    double rest = cost[conn.Next] + plus;
+                    if (other != null) rest = Math.Min(rest, other[conn.Next] + otherPlus);
+                    onward = Math.Min(onward, conn.Length / Math.Max(conn.SpeedLimit, 1) + rest);
                 }
             }
             // Off the map and back in by the same road, where that is the only way on.
-            else if (Routes.TurnBack[a.Id] >= 0) onward = Routes.TurnBackSeconds + cost[Routes.TurnBack[a.Id]];
-            return (a.Length - from.OutS) / Math.Max(a.SpeedLimit, 1) + onward + to.S / Math.Max(b.SpeedLimit, 1);
+            else if (Routes.TurnBack[a.Id] >= 0)
+            {
+                int back = Routes.TurnBack[a.Id];
+                onward = Routes.TurnBackSeconds + Math.Min(cost[back] + plus, other != null ? other[back] + otherPlus : double.PositiveInfinity);
+            }
+            return Math.Min(best, (a.Length - s) / speed + onward);
         }
 
         /// <summary>How many new ways to a door are worked out in one step at most.</summary>
@@ -793,6 +1190,12 @@ namespace Traffic.Sim
                     byLane[c.GhostLane].Add(c);
                     byLaneUsed.Add(c.GhostLane);
                 }
+                else if (c.GhostLane < 0 && c.LcOut >= 0 && c.LcOut != into && c.ChangingLanes)
+                {
+                    // Halfway out of the lane it is leaving, with its tail still in it.
+                    byLane[c.LcOut].Add(c);
+                    byLaneUsed.Add(c.LcOut);
+                }
             }
             byLaneBuilt = true;
         }
@@ -800,17 +1203,31 @@ namespace Traffic.Sim
         /// <summary>Whether a car can pull out at a door without anyone having to brake hard for it.</summary>
         private bool DoorClear(Door door, double s, double wait)
         {
+            return LaneClear(door.Lane, s, wait);
+        }
+
+        /// <summary>Whether a car can come into a lane at a place along it without anyone having to brake hard for it, so many seconds from now.</summary>
+        private bool LaneClear(int lane, double s, double wait)
+        {
             if (!byLaneBuilt) SortByLane();
-            byLaneUsed.Add(door.Lane);
-            foreach (Car c in byLane[door.Lane])
+            byLaneUsed.Add(lane);
+            foreach (Car c in byLane[lane])
             {
                 double at;
-                if (c.Lane == door.Lane || c.GhostLane == door.Lane) at = c.S;
+                if (c.Lane == lane) at = c.S;
+                else if (c.GhostLane == lane) at = c.S + c.GhostOff;
+                else if (c.LcOut == lane)
+                {
+                    // Most of the way into the next lane: only its own length is in the way now.
+                    // (A car was set down on the tail of one the moment it was halfway over.)
+                    if (Math.Abs(s - (c.S + c.GhostOff)) < c.Len / 2 + 5) return false;
+                    continue;
+                }
                 else
                 {
                     // Someone still in the junction behind, about to come into this lane.
                     Lane on = Lanes[c.Lane];
-                    if (on.Kind != LaneKind.Connector || on.Next != door.Lane) continue;
+                    if (on.Kind != LaneKind.Connector || on.Next != lane) continue;
                     at = c.S - on.Length;
                 }
                 double behind = s - at;
@@ -822,19 +1239,39 @@ namespace Traffic.Sim
         /// <summary>
         /// How far a car has still to go to the door it is heading for, once it is on that door's
         /// side of that door's road: less than nothing when it has passed it. NaN anywhere else.
+        /// Or, on the far side of the road from a door that can be turned across to, how far to
+        /// where it will turn off (across is then true).
         /// </summary>
         private double ToDoor(Car car)
         {
+            bool across;
+            return ToDoor(car, out across);
+        }
+
+        private double ToDoor(Car car, out bool across)
+        {
+            across = false;
             Door door = Doors[car.Door];
-            if (car.Lane == door.Lane) return door.S - car.S;
-            Lane lane = Lanes[car.Lane], doors = Lanes[door.Lane];
+            double direct = AlongTo(car, door.Lane, door.S);
+            if (!double.IsNaN(direct) || door.Across < 0 || car.NoAcross || !LeftTurns) return direct;
+            double over = AlongTo(car, door.Across, car.Berth >= 0 && door.Berths != null ? door.Berths[car.Berth].CrossS : door.AcrossS);
+            across = !double.IsNaN(over);
+            return over;
+        }
+
+        /// <summary>How far ahead of a car a place on a lane is, if the car is in that lane or another of the same side of the same road. NaN if not.</summary>
+        private double AlongTo(Car car, int laneId, double s)
+        {
+            if (car.Lane == laneId) return s - car.S;
+            Lane lane = Lanes[car.Lane], doors = Lanes[laneId];
             if (lane.Kind != LaneKind.Road || lane.ApproachNode != doors.ApproachNode || lane.ApproachArm != doors.ApproachArm) return double.NaN;
-            // In another lane of the same road: judged from where the door is on the ground.
-            double dx = door.At.X - car.Cx, dy = door.At.Y - car.Cy;
+            // In another lane of the same road: judged from where the place is on the ground.
+            PathPose there = doors.Path.At(s);
+            double dx = there.X - car.Cx, dy = there.Y - car.Cy;
             if (dx * dx + dy * dy > 90 * 90) return double.NaN;
             PathPose p = lane.Path.At(car.S);
-            double along = dx * Math.Cos(p.H) + dy * Math.Sin(p.H), across = Math.Abs(-dx * Math.Sin(p.H) + dy * Math.Cos(p.H));
-            return across < 12 ? along : double.NaN;
+            double along = dx * Math.Cos(p.H) + dy * Math.Sin(p.H), sideways = Math.Abs(-dx * Math.Sin(p.H) + dy * Math.Cos(p.H));
+            return sideways < 12 ? along : double.NaN;
         }
 
         /// <summary>The speed a driver wants with a door coming up: slow enough to turn in when it gets there.</summary>
@@ -857,10 +1294,26 @@ namespace Traffic.Sim
         /// </summary>
         private bool TurnsIn(Car car)
         {
-            double to = ToDoor(car);
+            bool across;
+            double to = ToDoor(car, out across);
             if (double.IsNaN(to) || !car.DoorAhead) return false;
             Door door = Doors[car.Door];
-            if (to > 0.5)
+            if (across)
+            {
+                // From over the road: when it has come to where it turns off, and there is a gap to turn across.
+                if (to > 1) return false;
+                if (to < -4)
+                {
+                    // Gone by. Round again.
+                    GiveUpPlace(car);
+                    car.DoorAhead = false;
+                    return false;
+                }
+                if (car.Berth == -2) KeepPlace(car);
+                if (!CrossClear(door, CrossingAt(door, car.Berth), CrossInTime, car, car.AcrossWait)) return false;
+                LeftTurnsIn++;
+            }
+            else if (to > 0.5)
             {
                 // The last few meters it moves over toward the side the door is on.
                 if (car.Lane == door.Lane && to < 9 && !car.ChangingLanes)
@@ -884,9 +1337,14 @@ namespace Traffic.Sim
             {
                 r.State = ResidentState.Away;
                 r.Until = Time + AwayStay * (0.5 + Rng.Next());
-                // A place on the driveway there, if one is free; otherwise the car is out of sight until it leaves.
-                place = FreePlace(at);
-                if (place >= 0 && !Doors[at].Garage) placeTaken[at][place] = car.Resident;
+                // A place on the driveway there, if one is free; otherwise the car is out of sight until it leaves. (One
+                // that came from over the road was given its place before it turned.)
+                if (car.Berth != -2) place = car.Berth;
+                else
+                {
+                    place = FreePlace(at);
+                    if (place >= 0 && !Doors[at].Garage) placeTaken[at][place] = car.Resident;
+                }
             }
             else
             {
@@ -896,6 +1354,13 @@ namespace Traffic.Sim
                 place = r.HomeSpot;
             }
             Park(car.Resident, at, place, false);
+            if (across && place >= 0 && Doors[at].Berths[place].Cross != null && r.Roll == 1)
+            {
+                // Round across the road and in, from where it left its lane.
+                r.Roll = 3;
+                r.Along = 0;
+                Stand(r, Doors[at]);
+            }
             return true;
         }
     }
