@@ -27,6 +27,17 @@ namespace Traffic.Sim
         private readonly Dictionary<long, List<int>> byApproach = new Dictionary<long, List<int>>();
         /// <summary>The nodes where vehicles can leave the map.</summary>
         public readonly List<int> Exits = new List<int>();
+        /// <summary>
+        /// For a lane that runs off the map on a two-way road: the lane of the same road that comes
+        /// in there, by which somebody who went out could come straight back (-1 for any other
+        /// lane). Only the people who live and work on the map do that (CostToLane): a lot beside a
+        /// road that runs off the map can be left only toward the edge, or reached only from it,
+        /// so its people turn round out of sight. The traffic passing through never does, and
+        /// whether one edge of the map can be reached from another does not count it.
+        /// </summary>
+        public readonly int[] TurnBack;
+        /// <summary>How long turning round off the map takes, seconds.</summary>
+        public const double TurnBackSeconds = 45;
 
         public Routes(World world)
         {
@@ -39,6 +50,13 @@ namespace Traffic.Sim
                 if (!byApproach.TryGetValue(key, out list)) byApproach[key] = list = new List<int>();
                 list.Add(lane.Id);
                 if (lane.IsExit && !Exits.Contains(lane.ApproachNode)) Exits.Add(lane.ApproachNode);
+            }
+            TurnBack = new int[world.Lanes.Count];
+            for (int i = 0; i < TurnBack.Length; i++) TurnBack[i] = -1;
+            foreach (Approach edge in world.Entries)
+            {
+                if (edge.Outbound.Count == 0) continue;
+                foreach (int id in edge.Inbound) if (world.Lanes[id].IsExit) TurnBack[id] = edge.Outbound[0];
             }
         }
 
@@ -61,13 +79,13 @@ namespace Traffic.Sim
             for (int i = 0; i < cost.Length; i++) cost[i] = double.PositiveInfinity;
             foreach (Lane lane in world.Lanes) if (lane.Kind == LaneKind.Road && lane.IsExit && lane.ApproachNode == exitNode) cost[lane.Id] = Time(lane);
 
-            Relax(cost);
+            Relax(cost, false);
             costs[exitNode] = cost;
             return cost;
         }
 
-        /// <summary>Work back from the lanes that already have a time until nothing gets any shorter.</summary>
-        private void Relax(double[] cost)
+        /// <summary>Work back from the lanes that already have a time until nothing gets any shorter. With turning: a lane that runs off the map leads on to the lane that comes back in (TurnBack).</summary>
+        private void Relax(double[] cost, bool turning)
         {
             bool changed = true;
             for (int pass = 0; changed && pass < world.Lanes.Count + 2; pass++)
@@ -85,6 +103,10 @@ namespace Traffic.Sim
                             Lane conn = world.Lanes[c];
                             best = Math.Min(best, Time(lane) + Time(conn) + cost[conn.Next]);
                         }
+                    }
+                    else if (turning && TurnBack[lane.Id] >= 0)
+                    {
+                        best = Math.Min(best, Time(lane) + TurnBackSeconds + cost[TurnBack[lane.Id]]);
                     }
                     // Or by moving over to the lane alongside.
                     foreach (int n in lane.Lefts) best = Math.Min(best, cost[n] + ChangeLane);
@@ -116,7 +138,7 @@ namespace Traffic.Sim
             cost = new double[world.Lanes.Count];
             for (int i = 0; i < cost.Length; i++) cost[i] = double.PositiveInfinity;
             cost[laneId] = 0;
-            Relax(cost);
+            Relax(cost, true);
             toLanes[laneId] = cost;
             LaneTables++;
             LaneTableSeconds += (System.Diagnostics.Stopwatch.GetTimestamp() - began) / (double)System.Diagnostics.Stopwatch.Frequency;

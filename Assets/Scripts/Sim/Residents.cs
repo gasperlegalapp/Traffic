@@ -114,6 +114,14 @@ namespace Traffic.Sim
         /// <summary>On its way out it has seen its gap in the traffic and is pulling out on to the road.</summary>
         public bool Going;
         public int Next = -1;
+        /// <summary>
+        /// Off the map and turning round to come back in: the lane it will come in by (-1 while it is not), when, and what
+        /// its car was (the driver, the door it is making for, when it set out).
+        /// </summary>
+        public int ComesBack = -1;
+        public double ComesBackAt, SetOut;
+        public DriverParams Driver;
+        public int Toward = -1;
         /// <summary>Its car as it stands or rolls on the lot, for drawing, and where that is in Simulation.OffRoad (-1 while it is not there).</summary>
         public Car Standing;
         public int OffAt = -1;
@@ -500,8 +508,32 @@ namespace Traffic.Sim
                 Resident r = Residents[i];
                 if (r.State == ResidentState.Out || r.State == ResidentState.Back)
                 {
+                    if (r.ComesBack >= 0)
+                    {
+                        // Turning round off the map.
+                        onRoad++;
+                        ComeBack(i, r);
+                        continue;
+                    }
                     if (!r.Car.Gone)
                     {
+                        onRoad++;
+                        continue;
+                    }
+                    // Off the map by a road that the way to its door comes back in by: it turns round out of sight. A lot
+                    // beside a road that runs off the map can only be left that way, or only reached that way: in one town
+                    // that was drawn, 56 homes of 74 and 54 businesses of 146 had no drive there and back without it.
+                    Lane last = Lanes[r.Car.Lane];
+                    int back = !r.Car.Crashed && last.IsExit && r.Car.Door >= 0 ? Routes.TurnBack[last.Id] : -1;
+                    if (back >= 0 && !double.IsInfinity(Routes.CostToLane(Doors[r.Car.Door].Lane)[back]))
+                    {
+                        r.ComesBack = back;
+                        r.ComesBackAt = Time + Routes.TurnBackSeconds;
+                        r.Driver = r.Car.Drv;
+                        r.Toward = r.Car.Door;
+                        r.SetOut = r.Car.Born;
+                        r.Car = null;
+                        TurnedBack++;
                         onRoad++;
                         continue;
                     }
@@ -660,6 +692,34 @@ namespace Traffic.Sim
             ResidentsOut = onRoad;
         }
 
+        /// <summary>How many times a resident has gone off the map to turn round and come back in.</summary>
+        public int TurnedBack;
+
+        /// <summary>Bring a resident who went off the map to turn round back in, once the time is up and there is room at the edge.</summary>
+        private void ComeBack(int index, Resident r)
+        {
+            if (Time < r.ComesBackAt) return;
+            Lane lane = Lanes[r.ComesBack];
+            double length = VehicleSpec.Of(VehicleKind.Car).Len;
+            Car ahead = null;
+            foreach (Car c in Cars)
+            {
+                if (c.Lane == lane.Id && (ahead == null || c.S < ahead.S)) ahead = c;
+            }
+            if (Cars.Count >= MaxCars || (ahead != null && ahead.S - ahead.Len / 2 < length + 8)) return;
+            double speed = lane.SpeedLimit * 0.9;
+            if (lane.Length < 45) speed = Math.Min(speed, Math.Sqrt(2 * 2.0 * Math.Max(lane.Length - length - 3, 1)));
+            if (ahead != null) speed = Math.Min(speed, ahead.V * 0.8 + Math.Sqrt(2 * 1.5 * Math.Max(ahead.S - ahead.Len / 2 - length - 7, 0)));
+            Car car = AddCar(lane.Id, length / 2 + 0.5, speed, r.Driver, null, VehicleKind.Car, r.Id);
+            car.Resident = index;
+            car.Door = r.Toward;
+            car.Born = r.SetOut;
+            car.Turn = PickTurn(car, lane);
+            UpdatePose(car);
+            r.Car = car;
+            r.ComesBack = -1;
+        }
+
         /// <summary>Somewhere for a resident to go from a door: a shop or a place of work that can be driven to, and back from. -1 if there is none.</summary>
         private int PickPlace(Door from)
         {
@@ -697,6 +757,8 @@ namespace Traffic.Sim
                     onward = Math.Min(onward, conn.Length / Math.Max(conn.SpeedLimit, 1) + cost[conn.Next]);
                 }
             }
+            // Off the map and back in by the same road, where that is the only way on.
+            else if (Routes.TurnBack[a.Id] >= 0) onward = Routes.TurnBackSeconds + cost[Routes.TurnBack[a.Id]];
             return (a.Length - from.OutS) / Math.Max(a.SpeedLimit, 1) + onward + to.S / Math.Max(b.SpeedLimit, 1);
         }
 

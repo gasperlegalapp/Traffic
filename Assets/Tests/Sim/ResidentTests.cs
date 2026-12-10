@@ -71,7 +71,8 @@ namespace Traffic.Tests
                 foreach (Car c in sim.Cars) c.Drv.Compliance = 1;
                 sim.Step();
                 most = Math.Max(most, sim.Cars.Count);
-                Assert.AreEqual(sim.Cars.Count, sim.Residents.Count(r => r.State == ResidentState.Out || r.State == ResidentState.Back), "a car on the road for each resident who is out, and no other");
+                // (But for one who is off the map just now, turning round to come back in.)
+                Assert.AreEqual(sim.Cars.Count, sim.Residents.Count(r => (r.State == ResidentState.Out || r.State == ResidentState.Back) && r.Car != null && !r.Car.Gone), "a car on the road for each resident who is out, and no other");
                 foreach (Resident r in sim.Residents)
                 {
                     if (r.State == ResidentState.Away)
@@ -533,6 +534,63 @@ namespace Traffic.Tests
             for (int i = 0; i < 30 * 120; i++) sim.Step();
             Assert.AreEqual(0, sim.Cars.Count);
             Assert.AreEqual(0, sim.ResidentTrips);
+        }
+
+        [Test]
+        public void LotsBesideARoadThatRunsOffTheMapAreNotCutOff()
+        {
+            // A street in from the edge of the map with homes along both sides of it, and shops on the street it meets. A
+            // car pulls out the way its side of the road runs. So the homes on the side that runs toward the edge could
+            // only be left off the map, and the homes on the other side only be come home to from off it: in a town that
+            // was drawn, 56 homes of 74 never managed a drive there and back, and their people sat at home or were lost.
+            // They turn round off the map, out of sight, and come back in by the same road.
+            var map = new EditableMap();
+            RoadType street = RoadType.ById("s2");
+            Assert.IsNull(map.TryAdd(new Vec(-20 * Sq, 0), new Vec(0, 0), street, true));
+            Assert.IsNull(map.TryAdd(new Vec(0, -10 * Sq), new Vec(0, 10 * Sq), street, true));
+            map.SetZone(-16, 1, -3, 1, ZoneKind.Residential);
+            map.SetZone(-16, -1, -3, -1, ZoneKind.Residential);
+            map.SetZone(1, -7, 1, 7, ZoneKind.Commercial);
+            World world = map.ToWorld();
+            world.Lots = map.Lots(world.ZonedSquares);
+            var sim = new Simulation(world, 2) { ArrivalsPerMinute = 0, HomeStay = 60, AwayStay = 40 };
+            sim.Settle();
+            List<Door> homes = sim.Doors.Where(d => d.Kind == ZoneKind.Residential).ToList(), shops = sim.Doors.Where(d => d.Kind == ZoneKind.Commercial).ToList();
+            Assert.Greater(homes.Count, 10);
+            Assert.Greater(shops.Count, 5);
+            // Both sides of the street have homes, and one side's lane runs off the map.
+            Assert.IsTrue(homes.Any(h => world.Lanes[h.Lane].IsExit));
+            Assert.IsTrue(homes.Any(h => world.Lanes[h.Lane].IsEntry));
+            foreach (Door home in homes)
+            {
+                Assert.IsTrue(shops.Any(shop => !double.IsInfinity(sim.DriveTime(home, shop))), "a home with no way to any shop");
+                Assert.IsTrue(shops.Any(shop => !double.IsInfinity(sim.DriveTime(shop, home))), "a home with no way back to it");
+            }
+            // What a drive is reckoned to take counts the turning round.
+            Door outward = homes.First(h => world.Lanes[h.Lane].IsExit);
+            Assert.Greater(shops.Min(shop => sim.DriveTime(outward, shop)), Routes.TurnBackSeconds);
+            var went = new HashSet<int>();
+            int most = 0;
+            for (int i = 0; i < 30 * 600; i++)
+            {
+                sim.Step();
+                for (int r = 0; r < sim.Residents.Count; r++) if (sim.Residents[r].State == ResidentState.Away) went.Add(r);
+                most = Math.Max(most, sim.Residents.Count(r => r.ComesBack >= 0));
+            }
+            TestContext.WriteLine("ACC off the map and back: residents " + sim.Residents.Count + ", reached a shop " + went.Count + ", drives " + sim.ResidentTrips + ", turned round off the map " + sim.TurnedBack
+                + " times (most at once " + most + "), lost " + sim.ResidentsLost + ", crashes " + sim.Crashes);
+            Assert.AreEqual(sim.Residents.Count, went.Count, "somebody never got to a shop");
+            Assert.AreEqual(0, sim.ResidentsLost);
+            Assert.AreEqual(0, sim.Crashes);
+            Assert.Greater(sim.TurnedBack, sim.Residents.Count);
+            Assert.Greater(sim.ResidentTrips, 3 * sim.Residents.Count);
+            // Each car that comes back is the one that went: the same number, on the road once.
+            Assert.AreEqual(sim.Cars.Count, sim.Cars.Select(c => c.Id).Distinct().Count());
+
+            // The traffic passing through does not turn round: one edge of the map is not reached from itself that way.
+            foreach (int edge in sim.Routes.Exits) Assert.IsFalse(sim.Routes.Connected(edge, edge));
+            foreach (Lane lane in world.Lanes) if (lane.IsExit) Assert.GreaterOrEqual(sim.Routes.TurnBack[lane.Id], 0);
+            foreach (Lane lane in world.Lanes) if (!lane.IsExit) Assert.AreEqual(-1, sim.Routes.TurnBack[lane.Id]);
         }
     }
 }
