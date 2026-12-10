@@ -61,10 +61,12 @@ namespace Traffic.Tests
             Assert.AreEqual(0, sim.Crashes, "cars creeping through a jammed intersection bumped each other");
             // And it does not lock instead: with the bumps gone, four cars once stood in a ring for five minutes, each in the
             // next one's way. One that has stood boxed in for forty seconds eases through; that is rare, and traffic keeps moving.
-            Assert.Less(longest, 100, "somebody stood in the intersection for minutes");
+            // (It was rarer still once drivers running a red stopped standing in the middle of the crossing, which is what
+            // began most of those rings: RedLightTests. Six runs of this crossing then had none, and nobody stood over 21 s.)
+            Assert.Less(longest, 60, "somebody stood in the intersection for a minute");
             Assert.Greater(sim.Arrived, 400);
             Assert.Greater(sim.Arrived - lastMinutes, 110, "the flow fell away toward the end");
-            Assert.LessOrEqual(sim.Squeezes, 8);
+            Assert.LessOrEqual(sim.Squeezes, 2);
             // Nor do the people who live here give up on a turn and drive off the map. In the wrong lane for a turn, with
             // nothing their own lane allows that leads home (straight on is the edge of the map), they used to go straight
             // on: one drive in six ended that way here, mostly where the left-turn lane was full or come upon too fast.

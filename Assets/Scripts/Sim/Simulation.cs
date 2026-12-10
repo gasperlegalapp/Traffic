@@ -1219,8 +1219,10 @@ namespace Traffic.Sim
                 }
             }
 
-            // Someone pushing through a red light inches into the intersection rather than charging it.
-            if (car.Junc.Run && (lane.Kind == LaneKind.Connector || (lane.Connectors != null && lane.Length - car.S - half < 12)))
+            // Someone pushing through a red light comes up to the line slowly rather than charging it. (Only up to the line:
+            // they used to keep to that crawl all the way across, which took three times as long as the gap they had
+            // judged, and the traffic with the green met them in the middle.)
+            if (car.Junc.Run && lane.Connectors != null && lane.Length - car.S - half < 12 && lane.Length - car.S - half > -Committed)
             {
                 Use(DriverModel.FreeAccel(car.V, Math.Min(v0, 3.5), d), Binding.Free);
             }
@@ -1378,6 +1380,9 @@ namespace Traffic.Sim
                 return false;
             }
 
+            // The same for one who went in on the red and is still in there when the light comes round to them.
+            if (car.Junc.Run && lane.Kind == LaneKind.Connector && Junctions[conn.Node].State(conn.FromArm, conn.Turn) == SignalLight.Green) car.Junc.Run = false;
+
             // Inside (or cleared to enter): wait short of any shared stretch another car needs first.
             bool found = false;
             double myFront = u + half;
@@ -1389,6 +1394,12 @@ namespace Traffic.Sim
             // the line, not out among the traffic going by, and looks far enough up the road to judge fast traffic.
             bool bySigns = Junctions[conn.Node].Mode == JunctionMode.Signs;
             bool atSign = outside && Junctions[conn.Node].SignAt(conn.FromArm) != Sign.None;
+            // The same for somebody going through a red light who is not forcing a way: they wait for their gap at the line.
+            // (They used to creep in and stop a meter short of each stretch of the crossing in turn, so they sat in the
+            // middle of it, across the lanes they had passed, waiting for a gap in the lanes beyond. The traffic they
+            // sat across held for them, the cars turning left held for that traffic, and they held for those: the ring
+            // that locked the crossing of two avenues, time after time.)
+            if (outside && car.Junc.Run && !IsBully(car) && !bySigns) atSign = true;
             foreach (var cz in conn.Conflicts)
             {
                 if (myFront > cz.SIn)
@@ -1611,8 +1622,13 @@ namespace Traffic.Sim
                 return true;
             }
 
-            if (j.Run) return true;
             SignalLight light = jn.State(lane.Arm, conn.Turn, Time - car.Drv.Reaction);
+            // A driver who had made up their mind to go through the red, and was still in the queue when it turned green,
+            // is not running a red any more. (The decision stuck: they went in on their green at a crawl, giving way to
+            // everyone as a red-light runner does, and stood in the middle of the crossing for it.)
+            if (j.Run && light == SignalLight.Green) j.Run = j.RedRoll = false;
+            // (Not into a crossing there is no room to leave, even so: they would stand in it.)
+            if (j.Run) return ExitHasSpace(car, conn);
             bool ok;
             if (light == SignalLight.Green)
             {
@@ -1714,7 +1730,10 @@ namespace Traffic.Sim
             }
             bool crossed = u + car.Len / 2 > Committed;
             if (car.Junc.RightOnRed) return 0.5; // turning right on red: gives way to everyone with a green
-            if (car.Junc.Run) return crossed && IsBully(car) ? 5 : 0; // red-light runner: waits for a gap, unless pushy enough to force it
+            // A red-light runner waits for a gap (at the line: JunctionStop), unless pushy enough to force it. Once over the
+            // line they are on their way through like anybody clearing the box: giving way from the middle of the
+            // crossing is how it locked.
+            if (car.Junc.Run) return crossed ? (IsBully(car) ? 5 : 4) : 0;
             if (crossed && jn.State(conn.FromArm, conn.Turn) != SignalLight.Green) return 4; // clearing the box
             if (jn.IsProtected(conn.FromArm, conn.Turn)) return 3; // green arrow
             if (conn.Turn == Turn.UTurn) return 1; // U-turns give way to everyone
@@ -1790,7 +1809,16 @@ namespace Traffic.Sim
                     Entry? there = FirstIn(way, self);
                     if (!there.HasValue) continue;
                     double rear = there.Value.S - there.Value.Car.Len / 2;
-                    if (rear > MouthDepth) continue;
+                    // In the way until its tail is past where the two ways have parted: the same measure a driver in the lane
+                    // follows by (FindLeader). It was three meters flat, and a car turning left is still square across the way
+                    // straight on at twice that: a driver doing 40 mph moved over behind one whose tail was 3.3 m past
+                    // the line, saw it only once in the lane, and hit it at 14 mph.
+                    double depth = MouthDepth;
+                    if (nextId >= 0 && Lanes[nextId].Siblings != null)
+                    {
+                        foreach (Sibling sib in Lanes[nextId].Siblings) if (sib.Id == way) depth = Math.Max(depth, sib.SDiverge);
+                    }
+                    if (rear > depth) continue;
                     if (inMouth == null || toEnd + rear < inMouth.Gap) inMouth = new Neighbor { Car = there.Value.Car, Gap = toEnd + rear };
                 }
             }
