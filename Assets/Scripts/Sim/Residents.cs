@@ -104,6 +104,8 @@ namespace Traffic.Sim
         public int Id;
         /// <summary>The parking place it has at home, which is kept for it, and the one it is in or making for where it is now. -1 for none: its car is then out of sight while parked.</summary>
         public int HomeSpot = -1, Spot = -1;
+        /// <summary>It moved in when its home grew and has not finished a drive yet: until when it counts as new (0 once it has, or if it was there from the start).</summary>
+        public double NewUntil;
         /// <summary>On the driveway: 1 rolling in to its place, -1 backing out (to the road, or on to the alley), 2 driving out forwards along the alley, 0 standing. And how far along that line it is.</summary>
         public int Roll;
         public double Along;
@@ -198,6 +200,50 @@ namespace Traffic.Sim
         public static readonly int[] GrowVisits = { 4, 8 };
         /// <summary>How many shops and works have grown a level.</summary>
         public int GrownBusinesses;
+        /// <summary>
+        /// Two brakes on homes growing, both because the cars a level brings come after it was
+        /// judged. Judged street by street on drives already made, a town grew past what its roads
+        /// carry: whole neighborhoods went up together on the strength of quiet streets, their cars
+        /// arrived afterwards, and the queues those made went on building for twenty minutes more.
+        /// (Measured at a limit of four with no traffic from outside: the last ten minutes of an
+        /// hour ran at 3.6 to 5.5 times empty roads. The player asked for the lag to be fixed "so
+        /// growth doesn't overshoot".)
+        ///
+        /// Growth goes in steps (GrowAtOnce): no home grows while the cars that are new in town,
+        /// those that moved in with a level and have not yet finished a drive, would with its own
+        /// come to more than this share of all the town's cars (or GrowLeast, in a very small
+        /// town). The newcomers set off within two minutes instead of six, and a car counts as new
+        /// for GrowSettle seconds at most, so one that cannot get anywhere does not hold the town
+        /// up for ever. 0 or less is no limit, as it was.
+        ///
+        /// And the town as a whole is watched (GrowTownUnder): no home grows while the drives
+        /// finished anywhere in town over the last few minutes (GrowTownSpan seconds, the latest
+        /// weighing most: TownLately) average more than this share of GrowWhenUnder. It is under
+        /// one because the queues are still building when the brake goes on: braked at 3.4 times,
+        /// towns end the hour at about 4. 0 or less is no brake.
+        ///
+        /// Neither alone was enough: steps alone ended at 3.7 to 4.9, the brake alone at 3.5 to
+        /// 5.4 (the first wave is up before it sees anything), the two together at 3.4 to 4.8
+        /// over three runs of four towns, and mostly at or under 4. Shops and works are not held
+        /// back by either, since they bring no cars. What it costs: a quiet town builds up a
+        /// little more slowly and not always as far, and a town that traffic from outside
+        /// already fills hardly grows any homes, where before it grew them and choked.
+        /// </summary>
+        public double GrowAtOnce = 0.15;
+        public int GrowLeast = 4;
+        public double GrowSettle = 600;
+        public double GrowTownUnder = 0.85, GrowTownSpan = 300;
+        /// <summary>
+        /// What a lot's drives are judged on leans toward the latest: before each drive is counted the seconds so far
+        /// (taken and on empty roads) are multiplied by this, so with 0.75 the last four or so carry the weight. 1 is
+        /// every drive since it last grew counted alike, as it was.
+        /// </summary>
+        public double GrowRecent = 0.75;
+        /// <summary>The residents that may still be new (Resident.NewUntil), in the order they moved in.</summary>
+        private readonly List<int> fresh = new List<int>();
+        private double townSeconds, townIdeal, townAt;
+        /// <summary>How the town's drives of the last few minutes went: the time they took over the time they would have on empty roads (0 before there have been any).</summary>
+        public double TownLately { get { return townIdeal > 1 ? townSeconds / townIdeal : 0; } }
         /// <summary>The highest level any shop or works has: while it is 0, a place to go is picked as it always was.</summary>
         private int busiest;
         /// <summary>
@@ -234,6 +280,8 @@ namespace Traffic.Sim
             homeSeconds = new double[Doors.Count];
             homeIdeal = new double[Doors.Count];
             busiest = 0;
+            townSeconds = townIdeal = townAt = 0;
+            fresh.Clear();
             for (int i = 0; i < Doors.Count; i++)
             {
                 Lot lot = World.Lots[Doors[i].Lot];
@@ -247,13 +295,21 @@ namespace Traffic.Sim
             }
         }
 
-        /// <summary>Give a home more cars, each standing in a place of its own where there is one.</summary>
-        private void MoveIn(int door, int cars)
+        /// <summary>
+        /// Give a home more cars, each standing in a place of its own where there is one. Those that come with a level
+        /// (grown) are new in town until they have finished a drive, and set off sooner than the ones there from the start.
+        /// </summary>
+        private void MoveIn(int door, int cars, bool grown = false)
         {
             for (int k = 0; k < cars; k++)
             {
                 // They do not all leave at once.
-                var r = new Resident { Home = door, Id = nextId++, Until = Time + Rng.Next() * HomeStay * 1.5 };
+                var r = new Resident { Home = door, Id = nextId++, Until = Time + Rng.Next() * HomeStay * (grown && GrowAtOnce > 0 ? 0.5 : 1.5) };
+                if (grown && GrowAtOnce > 0)
+                {
+                    r.NewUntil = Time + GrowSettle;
+                    fresh.Add(Residents.Count);
+                }
                 r.HomeSpot = FreePlace(door);
                 if (r.HomeSpot >= 0 && !Doors[door].Garage) placeTaken[door][r.HomeSpot] = Residents.Count;
                 Residents.Add(r);
@@ -272,28 +328,63 @@ namespace Traffic.Sim
             return -1;
         }
 
+        /// <summary>Count a finished drive for a door, the latest weighing most (GrowRecent).</summary>
+        private void Count(int door, Resident r)
+        {
+            homeDrives[door]++;
+            homeSeconds[door] = homeSeconds[door] * GrowRecent + Time - r.Began;
+            homeIdeal[door] = homeIdeal[door] * GrowRecent + r.Ideal;
+        }
+
+        /// <summary>How many cars are new in town: moved in with a level, and not yet through a first drive (or given up on, after GrowSettle).</summary>
+        public int Newcomers()
+        {
+            for (int k = fresh.Count - 1; k >= 0; k--)
+            {
+                Resident r = Residents[fresh[k]];
+                if (r.NewUntil <= 0 || Time > r.NewUntil)
+                {
+                    r.NewUntil = 0;
+                    fresh.RemoveAt(k);
+                }
+            }
+            return fresh.Count;
+        }
+
         /// <summary>
         /// A resident has finished a drive, at this door: count it for its home, and for the business if that is where
         /// it has come. Then see whether the place it has reached grows: its home, when it is home again, or the business.
         /// </summary>
         private void Drove(Resident r, int at, bool home)
         {
-            homeDrives[r.Home]++;
-            homeSeconds[r.Home] += Time - r.Began;
-            homeIdeal[r.Home] += r.Ideal;
+            // It has been out on the roads: no longer new in town.
+            r.NewUntil = 0;
+            double fade = Math.Exp(-(Time - townAt) / Math.Max(GrowTownSpan, 1));
+            townAt = Time;
+            townSeconds = townSeconds * fade + Time - r.Began;
+            townIdeal = townIdeal * fade + r.Ideal;
+            Count(r.Home, r);
             int door = home ? r.Home : at;
             if (!home)
             {
                 if (door < 0 || door >= Doors.Count || door == r.Home) return;
-                homeDrives[door]++;
-                homeSeconds[door] += Time - r.Began;
-                homeIdeal[door] += r.Ideal;
+                Count(door, r);
             }
             if (!Growth) return;
             Lot lot = World.Lots[Doors[door].Lot];
             if (lot.Level >= Footprints.Highest(lot.Kind, lot.Size) || lot.Level >= GrowDrives.Length) return;
             int needed = home ? GrowDrives[lot.Level] * homeCars[door] : GrowVisits[lot.Level] * Math.Max(1, Math.Min(lot.Size, 3));
             if (homeDrives[door] < needed) return;
+            if (home)
+            {
+                // Not while the town is still taking in the cars the last homes to grow brought, nor while its drives as a whole
+                // are being held up: it is looked at again the next time one of its people comes home.
+                lot.Level++;
+                int bring = Driveways.Cars(lot) - homeCars[door];
+                lot.Level--;
+                if (bring > 0 && GrowAtOnce > 0 && Newcomers() + bring > Math.Max(GrowLeast, GrowAtOnce * Residents.Count)) return;
+                if (bring > 0 && GrowTownUnder > 0 && TownLately > GrowTownUnder * GrowWhenUnder) return;
+            }
             if (homeSeconds[door] > GrowWhenUnder * Math.Max(homeIdeal[door], 1))
             {
                 // The people who come and go here have been held up. Half of that is forgotten, so that what counts is how they get about from now on.
@@ -309,7 +400,7 @@ namespace Traffic.Sim
             {
                 Grown++;
                 // The people who move in bring their cars.
-                MoveIn(door, Driveways.Cars(lot) - homeCars[door]);
+                MoveIn(door, Driveways.Cars(lot) - homeCars[door], true);
             }
             else
             {

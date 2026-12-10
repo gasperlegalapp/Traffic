@@ -104,6 +104,55 @@ namespace Traffic.Tests
         }
 
         [Test]
+        public void GrowthGoesInStepsAndStopsWhileTheTownIsHeldUp()
+        {
+            // The cars a level brings come after it was judged, so the town was growing past what its roads carry (the
+            // player: "fix the lag so growth doesn't overshoot"). Never more than a share of the town's cars are new at once.
+            EditableMap map;
+            World world = Homely(out map);
+            var sim = new Simulation(world, 9) { ArrivalsPerMinute = 0, Growth = true };
+            sim.Settle();
+            int most = 0, start = sim.Residents.Count;
+            double worst = 0;
+            for (int i = 0; i < 30 * 60 * 20; i++)
+            {
+                sim.Step();
+                if (i % 30 != 0) continue;
+                int fresh = sim.Newcomers();
+                most = Math.Max(most, fresh);
+                Assert.LessOrEqual(fresh, Math.Max(sim.GrowLeast, sim.GrowAtOnce * sim.Residents.Count) + 1e-9, "too many new cars at once");
+                worst = Math.Max(worst, sim.TownLately);
+            }
+            TestContext.WriteLine("ACC steps: residents " + start + " then " + sim.Residents.Count + ", homes grew " + sim.Grown + " times, most cars new at once " + most
+                + ", the town's drives lately at most " + worst.ToString("0.00") + " times empty roads, " + sim.TownLately.ToString("0.00") + " at the end");
+            Assert.Greater(sim.Grown, 20);
+            Assert.Greater(most, 4, "it does go in steps of some size");
+            Assert.Greater(sim.TownLately, 1.5);
+            // A car is new until it has finished a drive: there are none among those that were there from the start.
+            Assert.IsTrue(sim.Residents.Take(start).All(r => r.NewUntil == 0));
+
+            // With no limit on how many at once, as it was, the first wave is far bigger.
+            World loose = Homely(out map);
+            var all = new Simulation(loose, 9) { ArrivalsPerMinute = 0, Growth = true, GrowAtOnce = 0, GrowTownUnder = 0 };
+            all.Settle();
+            for (int i = 0; i < 30 * 60 * 20; i++) all.Step();
+            Assert.AreEqual(0, all.Newcomers());
+            Assert.Greater(all.Grown, sim.Grown);
+
+            // And while the town's drives as a whole are held up no home grows, though a shop still can: here the town is
+            // never quick enough.
+            World slow = Homely(out map);
+            var held = new Simulation(slow, 9) { ArrivalsPerMinute = 0, Growth = true, GrowTownUnder = 0.25 };
+            held.Settle();
+            for (int i = 0; i < 30 * 60 * 20; i++) held.Step();
+            Assert.Greater(held.TownLately, 0.25 * held.GrowWhenUnder);
+            // (The first few come home before any drive has been finished and counted.)
+            Assert.Less(held.Grown, 6);
+            Assert.Greater(held.GrownBusinesses, 0);
+            Assert.IsTrue(slow.Lots.Where(l => l.Kind == ZoneKind.Residential).All(l => l.Level <= 1));
+        }
+
+        [Test]
         public void ShopsAndWorksGrowAsPeopleReachThem()
         {
             // A town that is mostly homes, so that its few shops and works each see plenty of people.
