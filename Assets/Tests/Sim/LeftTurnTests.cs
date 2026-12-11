@@ -312,11 +312,11 @@ namespace Traffic.Tests
         /// the road waiting to turn across it, and how long in the middle; and checks that a car
         /// in the middle is where it should be.
         /// </summary>
-        private static void RunAvenue(int block, uint seed, bool middle, out double inLane, out double inMiddle, out int facing, out Simulation sim, bool wide = true, double rate = 3)
+        private static void RunAvenue(int block, uint seed, bool middle, out double inLane, out double inMiddle, out int facing, out Simulation sim, bool wide = true, double rate = 3, bool outs = true)
         {
             EditableMap map;
             World world = Avenue(block, out map, wide);
-            sim = new Simulation(world, seed) { ArrivalsPerMinute = rate, HomeStay = 90, AwayStay = 60, UseRoutes = true, MiddleWaits = middle };
+            sim = new Simulation(world, seed) { ArrivalsPerMinute = rate, HomeStay = 90, AwayStay = 60, UseRoutes = true, MiddleWaits = middle, MiddleOuts = outs };
             sim.Settle();
             inLane = inMiddle = 0;
             facing = 0;
@@ -350,6 +350,13 @@ namespace Traffic.Tests
                         if (c.S > c.MidFrom + c.MidSlide) Assert.AreEqual(-NetworkBuilder.LaneW, c.Lat, 0.01);
                         Assert.LessOrEqual(c.S, c.MidTo + 4.5, "it does not run on past where it turns off");
                         if (c.MidOpp >= 0 && c.V < 0.3) facing++;
+                        if (c.MidOut)
+                        {
+                            // Come out of a driveway as far as the middle: it stands there, and nowhere else.
+                            Assert.IsTrue(outs);
+                            Assert.AreEqual(0, c.V, 1e-9);
+                            Assert.AreEqual(c.MidTo, c.S, 1e-9);
+                        }
                     }
                     double had;
                     waited.TryGetValue(c.Id, out had);
@@ -443,6 +450,56 @@ namespace Traffic.Tests
             Assert.Greater(sim.LeftTurnsOut, 5, "somebody came out across the road");
             Assert.AreEqual(0, through, "a car drove through the queue");
             Assert.AreEqual(0, sim.Crashes);
+        }
+
+        [Test]
+        public void ACarComesOutAcrossTheRoadInTwoGoesByWayOfTheMiddle()
+        {
+            // One lane each way and the lane down the middle, with traffic along it: coming out to the left needed a gap
+            // both ways at once, and mostly was given up. To the middle it needs one on its own side only.
+            double lane, mid;
+            int facing;
+            Simulation on, off;
+            RunAvenue(8, 4, true, out lane, out mid, out facing, out on, false, 3);
+            RunAvenue(8, 4, true, out lane, out mid, out facing, out off, false, 3, false);
+            TestContext.WriteLine("ACC out by the middle: came out across " + on.LeftTurnsOut + " (" + on.LeftTurnsOutByMiddle + " by the middle), gave it up " + on.LeftOutsGivenUp
+                + "; without, came out across " + off.LeftTurnsOut + ", gave it up " + off.LeftOutsGivenUp);
+            Assert.AreEqual(0, off.LeftTurnsOutByMiddle);
+            Assert.Greater(on.LeftTurnsOutByMiddle, 10);
+            Assert.Greater(on.LeftTurnsOut, off.LeftTurnsOut * 1.5, "many more get out across the road");
+            // Of those who set out to, far fewer give it up. (More try, since more drives are made, so the count alone says little.)
+            double gaveUp = on.LeftOutsGivenUp / (double)(on.LeftTurnsOut + on.LeftOutsGivenUp), gaveUpBefore = off.LeftOutsGivenUp / (double)(off.LeftTurnsOut + off.LeftOutsGivenUp);
+            Assert.Less(gaveUp, gaveUpBefore * 0.75);
+        }
+
+        [Test]
+        public void TheWayOutToTheMiddleEndsInTheMiddleHeadingAlongIt()
+        {
+            EditableMap map;
+            World world = Avenue(16, out map, false);
+            int ways = 0;
+            foreach (Door door in world.Doors)
+            {
+                if (door.Across < 0 || !door.Middle || door.Berths == null) continue;
+                Lane over = world.Lanes[door.Across];
+                foreach (Berth berth in door.Berths)
+                {
+                    if (berth.CrossOut == null) continue;
+                    Assert.IsNotNull(berth.MidOut, "a place left forwards across the road has a way out to the middle too");
+                    ways++;
+                    // It sets out from where the way out across the road does...
+                    Assert.Less(Apart(berth.MidOut[0], berth.CrossOut[0].X, berth.CrossOut[0].Y), 0.05);
+                    // ...and ends a lane to the left of the lane beside the middle, heading the way that lane runs.
+                    PathPose into = over.Path.At(berth.MidOutS);
+                    Vec end = berth.MidOut[berth.MidOut.Length - 1], prev = berth.MidOut[berth.MidOut.Length - 2];
+                    Assert.Less(Apart(end, into.X - Math.Sin(into.H) * NetworkBuilder.LaneW, into.Y + Math.Cos(into.H) * NetworkBuilder.LaneW), 0.05);
+                    double ox = end.X - prev.X, oy = end.Y - prev.Y;
+                    Assert.Greater((ox * Math.Cos(into.H) + oy * Math.Sin(into.H)) / Math.Sqrt(ox * ox + oy * oy), 0.95);
+                    Assert.Less(berth.MidOutAt[berth.MidOutAt.Length - 1], berth.CrossOutAt[berth.CrossOutAt.Length - 1] - 2);
+                }
+            }
+            TestContext.WriteLine("ACC ways out to the middle: " + ways);
+            Assert.Greater(ways, 10);
         }
 
         [Test]

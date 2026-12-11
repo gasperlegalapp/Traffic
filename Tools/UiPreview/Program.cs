@@ -144,6 +144,8 @@ internal static class Program
         // Each row is one state of the toolbar, with the pointer resting on something.
         var states = new (string Name, Action<Dock> Set, DockKind Point, int Index)[]
         {
+            ("Driving with the traffic map on, pointing at its switch", d => { d.Rate = 0; d.Heat = true; }, DockKind.Heat, 0),
+            ("Building with the traffic map on", d => { d.Building = true; d.Road = 1; d.Heat = true; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.None, 0),
             ("Building, pointing at the wide avenue", d => { d.Building = true; d.Road = 0; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.Road, 3),
             ("Choosing what lies between the two directions of an avenue: the list open, trees chosen, pointing at grass", d => { d.Building = true; d.Road = 7; d.Middle[1] = 3; d.Middle[0] = 1; d.MiddleOpen = 1; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.MiddleChoice, 2),
             ("The zone tool: its tray, with commercial in hand", d => { d.Building = true; d.Tool = 6; d.Zoning = 2; d.Limited = true; d.CanUndo = true; d.Hint = "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue."; }, DockKind.Zone, 3),

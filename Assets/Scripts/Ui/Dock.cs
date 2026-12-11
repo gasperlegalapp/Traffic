@@ -17,7 +17,7 @@ namespace Traffic.Ui
         void Text(string text, double x, double y, double w, double h, int size, bool bold, int align, uint color);
     }
 
-    public enum DockKind { None, Tool, Undo, Redo, Clear, Drive, Build, Shape, Road, Height, Snap, Grid, Pause, Step, Rate, Night, Middle, MiddleChoice, Zone }
+    public enum DockKind { None, Tool, Undo, Redo, Clear, Drive, Build, Shape, Road, Height, Snap, Grid, Pause, Step, Rate, Night, Middle, MiddleChoice, Zone, Heat }
 
     /// <summary>A kind of road on offer in the tray: enough to draw its picture and explain it.</summary>
     public sealed class DockRoad
@@ -89,7 +89,7 @@ namespace Traffic.Ui
         /// <summary>The key that picks up each tool, shown small in the corner of its button so nobody has to be told.</summary>
         public static readonly string[] ToolKeys = { "1", "B", "R", "M", "L", "T", "Z" };
         /// <summary>The keys printed on the day and night switch and on Drive: whoever owns the keys sets them, as it may the tools' above.</summary>
-        public static string NightKey = "K", DriveKey = "Enter";
+        public static string NightKey = "K", DriveKey = "Enter", HeatKey = "H";
         /// <summary>What the zone tool paints: 1 residential, 2 commercial, 3 industrial, 0 to take zoning away.</summary>
         public int Zoning = 1;
         /// <summary>The zone tool's choices in the order its tray shows them, their names and their colors.</summary>
@@ -100,6 +100,8 @@ namespace Traffic.Ui
         private double zoneX, zoneY, zoneW, zoneH;
         /// <summary>True after dark: lamps, headlights and signals do the lighting.</summary>
         public bool Night;
+        /// <summary>The traffic map is laid over the roads: how held up traffic is along each lane, in color.</summary>
+        public bool Heat;
         public int Shape, Road, Rate;
         /// <summary>
         /// What lies between the two directions of the two-way roads of each class, as an index
@@ -166,6 +168,7 @@ namespace Traffic.Ui
                 Add(DockKind.Clear, 0, Button);
                 Add(DockKind.None, 0, 0);
                 Add(DockKind.Night, 0, Button);
+                Add(DockKind.Heat, 0, Button);
                 Add(DockKind.Drive, 0, 132);
             }
             else
@@ -176,6 +179,7 @@ namespace Traffic.Ui
                 for (int i = 0; i < RateNames.Length; i++) Add(DockKind.Rate, i, 54);
                 Add(DockKind.None, 0, 0);
                 Add(DockKind.Night, 0, Button);
+                Add(DockKind.Heat, 0, Button);
                 if (OwnMap) Add(DockKind.Build, 0, 124);
             }
             barW = Pad * 2 - Gap;
@@ -340,9 +344,34 @@ namespace Traffic.Ui
             return item.Kind == DockKind.Undo ? CanUndo : item.Kind != DockKind.Redo || CanRedo;
         }
 
+        /// <summary>
+        /// The key to the traffic map's colors, while the map is shown: in the bottom left corner
+        /// beside the toolbar where there is room there, and otherwise above it at the left.
+        /// </summary>
+        private void Legend(ISurface s)
+        {
+            const double w = 232, h = 92;
+            bool beside = !tray && !zoneTray && !note && barX - 10 >= Margin + w;
+            double x = Margin, y = beside ? barY + BarHeight - h : Top - 10 - h;
+            Card(s, x, y, w, h, 16);
+            s.Text("TRAFFIC", x + 14, y + 10, 120, 14, 10, true, 0, Dim);
+            // The colors from flowing to standing, as a row of steps that run into one another.
+            const int steps = 24;
+            double bx = x + 14, by = y + 30, bw = w - 28, step = bw / steps;
+            for (int i = 0; i < steps; i++) s.Fill(bx + i * step, by, step + 0.5, 10, i == 0 || i == steps - 1 ? 3 : 0, 0xFF000000 | Traffic.Sim.Heat.Shade(i / (steps - 1.0)));
+            s.Text("Flowing", bx, by + 13, 80, 14, 10, false, 0, Light);
+            s.Text("Slow", bx + bw / 2 - 40, by + 13, 80, 14, 10, false, 1, Light);
+            s.Text("Standing", bx + bw - 80, by + 13, 80, 14, 10, false, 2, Light);
+            s.Fill(bx, by + 36, 12, 10, 3, 0xFF000000 | Traffic.Sim.Heat.NoTraffic);
+            s.Text("No traffic lately", bx + 18, by + 33, 110, 16, 10, false, 0, Light);
+            s.Fill(bx + 124, by + 36, 12, 10, 3, 0xFF000000 | Traffic.Sim.Heat.Wreck);
+            s.Text("Wreck", bx + 142, by + 33, 60, 16, 10, false, 0, Light);
+        }
+
         public void Draw(ISurface s, double mouseX, double mouseY)
         {
             DockItem over = ItemAt(mouseX, mouseY);
+            if (Heat) Legend(s);
 
             Card(s, barX, barY, barW, BarHeight, 24);
             foreach (double d in dividers) s.Fill(d - 0.5, barY + 18, 1, BarHeight - 36, 0, Edge);
@@ -422,6 +451,9 @@ namespace Traffic.Ui
                         break;
                     case DockKind.Night:
                         Labeled(s, item, Night ? "moon" : "sun", Night ? "Night" : "Day", false, hot, true, NightKey);
+                        break;
+                    case DockKind.Heat:
+                        Labeled(s, item, "heat", "Traffic", Heat, hot, true, HeatKey);
                         break;
                     case DockKind.Shape:
                         if (Shape != item.Index) s.Fill(item.X, item.Y, item.W, item.H, 12, Lift);
@@ -627,6 +659,10 @@ namespace Traffic.Ui
                         : item.Index == 2 ? "Pick a kind of road, then click a road to change it to that kind: wider or narrower, faster or slower, one-way or two.\nKey R."
                         : item.Index == 3 ? "Drag a point to move it, and the roads that meet there follow.\nDrag the middle of a road to bend it into a curve, or pull a curve back straight.\nKey M."
                         : "Work on single lanes. Click a lane to pick it, and a card offers to add a lane on that side of the road or take one away.\nDrag along the side of a road to add a lane for just that part: room to pull over, to pass, or to wait to turn. Run it to the end of the road and it becomes a lane of the junction there; run it up to an exit and it is the exit's own lane; start it where a ramp merges in and the ramp keeps its lane.\nKey L.";
+                    break;
+                case DockKind.Heat:
+                    title = "Traffic map";
+                    body = "Colors each lane by how held up its traffic has been over the last half minute: green where it flows, then yellow, orange and red, and dark red where it stands. Gray-blue where nobody has been lately; purple where a wreck is in the way.\nKey " + HeatKey + ".";
                     break;
                 case DockKind.Night:
                     title = Night ? "Night" : "Day";

@@ -595,7 +595,14 @@ namespace Traffic.Sim
                     if (lo + hi < other.Length) door.MidLo = Math.Max(door.MidLo, hi + 4);
                     else door.MidHi = Math.Min(door.MidHi, lo - 4);
                 }
-                if (door.Berths != null) foreach (Berth berth in door.Berths) if (berth.Cross != null) MidIn(berth, other);
+                if (door.Berths != null)
+                {
+                    foreach (Berth berth in door.Berths)
+                    {
+                        if (berth.Cross != null) MidIn(berth, other);
+                        if (berth.CrossOut != null) MidAway(berth, other);
+                    }
+                }
             }
         }
 
@@ -639,6 +646,27 @@ namespace Traffic.Sim
             berth.Mid = line.ToArray();
             berth.MidAt = Measure(line);
             berth.MidS = from;
+        }
+
+        /// <summary>The way out forwards from a place to the lane down the middle of the road, where a car stands until it can go on into the lane beside it.</summary>
+        private static void MidAway(Berth berth, Lane other)
+        {
+            PathPose q = PoseOn(berth.Leave, berth.LeaveAt, berth.LeaveHold);
+            double hx = Math.Cos(q.H), hy = Math.Sin(q.H), s, meets;
+            Projection start = other.Path.Project(q.X, q.Y);
+            if (!Meet(other, start.S, q.X, q.Y, hx, hy, out s, out meets, NetworkBuilder.LaneW) || meets < 3) return;
+            double r = Math.Min(CrossTurn, meets - 0.5), to = s + r;
+            if (s < CrossRoom || to > other.Length - CrossRoom) return;
+            PathPose p = other.Path.At(to);
+            var ends = new Vec(p.X - Math.Sin(p.H) * NetworkBuilder.LaneW, p.Y + Math.Cos(p.H) * NetworkBuilder.LaneW);
+            var line = new List<Vec> { new Vec(q.X, q.Y) };
+            var turns = new Vec(q.X + hx * (meets - r), q.Y + hy * (meets - r));
+            Straight(line, turns);
+            List<Vec> round = Curve(turns, hx, hy, ends, Math.Cos(p.H), Math.Sin(p.H), 10);
+            for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+            berth.MidOut = line.ToArray();
+            berth.MidOutAt = Measure(line);
+            berth.MidOutS = to;
         }
 
         /// <summary>The way out forwards from a place to the lane over the road. False if there is no room for it.</summary>
@@ -815,6 +843,14 @@ namespace Traffic.Sim
                 var berths = new List<Berth>();
                 double first = 0;
                 int side = door.Side;
+                // A lot that stands back from its road has one driveway, and its places side by side at the end of it.
+                bool back = slots.Count > 0;
+                foreach (Slot slot in slots) if (slot.Out <= SetBack) back = false;
+                if (back)
+                {
+                    LaySetBack(door, lot, lane, slots, ux, uy, wx, wy, half);
+                    return;
+                }
                 foreach (Slot slot in slots)
                 {
                     // Along the line from the lane: the lot's front edge is slot.Out from the lane's middle.
@@ -859,6 +895,87 @@ namespace Traffic.Sim
                 door.At = new Vec(at.X, at.Y);
                 door.Side = side;
                 // The first to come takes the place nearest the door.
+                door.Berths = berths.ToArray();
+            }
+
+            /// <summary>How far from the middle of its lane a lot's front edge has to be for the lot to count as standing back from its road, meters.</summary>
+            private const double SetBack = 12;
+
+            /// <summary>
+            /// The places of a lot that stands back from its road, with open ground between. The
+            /// player sent a picture of a works two squares off a bend with a strip of pavement
+            /// from each of its places fanning out across the grass to the road, and called it a
+            /// glitch. Such a lot has one driveway, straight in from the road along the line of
+            /// the place nearest its middle, and an apron across its front at the end of that,
+            /// where its cars stand side by side: each leaves the driveway's line a little short
+            /// of the apron and swings over to its own place.
+            /// </summary>
+            private void LaySetBack(Door door, Lot lot, Lane lane, List<Slot> slots, double ux, double uy, double wx, double wy, double half)
+            {
+                Func<Slot, double, Vec> on = (slot, d) => new Vec(lot.Middle.X + ux * (half + slot.Out - d) + wx * slot.Across, lot.Middle.Y + uy * (half + slot.Out - d) + wy * slot.Across);
+                var can = new List<Slot>();
+                foreach (Slot slot in slots) if (Free(on(slot, Ground.Parked(slot.Out)), -ux, -uy)) can.Add(slot);
+                // The driveway: the line of the place nearest the middle of the lot that is clear of everybody else's ground all the way.
+                can.Sort((x, y) => Math.Abs(x.Across).CompareTo(Math.Abs(y.Across)));
+                var trunk = new Slot();
+                bool found = false;
+                foreach (Slot slot in can)
+                {
+                    bool clear = true;
+                    double stands = Ground.Parked(slot.Out);
+                    for (double d = Aside + Turn; d < stands - HalfCar && clear; d += 1.5) if (ground.InBuilding(on(slot, d), -1, 0.6) || parked.Near(on(slot, d), Width)) clear = false;
+                    if (!clear) continue;
+                    trunk = slot;
+                    found = true;
+                    break;
+                }
+                if (!found) return;
+                double ends = Ground.Parked(trunk.Out), off = trunk.S - Turn;
+                int side = SideOf(lane.Path.At(trunk.S), lot.Middle);
+                PathPose from = lane.Path.At(off);
+                Vec turnsOff = Beside(lane, off, side);
+                // The first to come takes the place at the end of the driveway, and the next the places either side of it.
+                can.Sort((x, y) => Math.Abs(x.Across - trunk.Across).CompareTo(Math.Abs(y.Across - trunk.Across)));
+                var berths = new List<Berth>();
+                double least = trunk.Across, most = trunk.Across;
+                foreach (Slot slot in can)
+                {
+                    double stands = Ground.Parked(slot.Out);
+                    Vec place = on(slot, stands);
+                    var line = new List<Vec> { turnsOff };
+                    List<Vec> round = Curve(turnsOff, Math.Cos(from.H), Math.Sin(from.H), on(trunk, Aside + Turn), -ux, -uy, 8);
+                    for (int i = 1; i < round.Count; i++) line.Add(round[i]);
+                    int turned = line.Count - 1;
+                    if (slot.Across != trunk.Across)
+                    {
+                        // Along the driveway, and over to its own place in the last of it: further back for a place further to one side.
+                        double over = Math.Abs(slot.Across - trunk.Across), run = Math.Min(ends - (Aside + Turn) - 0.5, 4 + over * 0.9);
+                        Vec leaves = on(trunk, ends - run);
+                        Straight(line, leaves);
+                        List<Vec> across = Curve(leaves, -ux, -uy, on(slot, stands - 1.2), -ux, -uy, 8);
+                        for (int i = 1; i < across.Count; i++) line.Add(across[i]);
+                    }
+                    Straight(line, place);
+                    var berth = new Berth { In = line.ToArray() };
+                    berth.InAt = Measure(line);
+                    berth.Stop = berth.InAt[berth.InAt.Length - 1];
+                    berth.BackTo = 0;
+                    berth.Hold = berth.Turned = berth.InAt[turned];
+                    berth.OutS = off;
+                    berths.Add(berth);
+                    Park(place, -ux, -uy);
+                    least = Math.Min(least, slot.Across);
+                    most = Math.Max(most, slot.Across);
+                }
+                // The driveway, and the apron across the front of the lot: from a little way on to the lot to a car's length and more in front of it.
+                door.Strips.Add(new Paving { Line = new[] { on(trunk, ToEdge), on(trunk, ends - 3.5) }, Half = 1.6, Lane = lane.Id });
+                Func<double, Vec> front = a => new Vec(lot.Middle.X + ux * (half + 2.0) + wx * a, lot.Middle.Y + uy * (half + 2.0) + wy * a);
+                door.Strips.Add(new Paving { Line = new[] { front(least - PlaceWide / 2 - 0.3), front(most + PlaceWide / 2 + 0.3) }, Half = 4.0 });
+                door.SharedDrive = true;
+                PathPose at = lane.Path.At(off);
+                door.S = door.OutS = off;
+                door.At = new Vec(at.X, at.Y);
+                door.Side = side;
                 door.Berths = berths.ToArray();
             }
 

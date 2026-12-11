@@ -5,7 +5,7 @@ namespace Traffic.Ui
     /// <summary>The icons on the toolbar, each drawn in code as a white shape that can be tinted.</summary>
     public static class Icons
     {
-        public static readonly string[] Names = { "road", "bulldoze", "trash", "undo", "redo", "play", "pause", "step", "cone", "straight", "curve", "roundabout", "arrow", "star", "replace", "angle", "grid", "move", "lane", "plus", "minus", "goleft", "goahead", "goright", "sign", "sun", "moon", "caret", "zone" };
+        public static readonly string[] Names = { "road", "bulldoze", "trash", "undo", "redo", "play", "pause", "step", "cone", "straight", "curve", "roundabout", "arrow", "star", "replace", "angle", "grid", "move", "lane", "plus", "minus", "goleft", "goahead", "goright", "sign", "sun", "moon", "caret", "zone", "heat" };
 
         /// <summary>Draw an icon into a square of the given size. Returns coverage per pixel, rows from the top.</summary>
         public static float[] Draw(string name, int size)
@@ -186,6 +186,13 @@ namespace Traffic.Ui
                     p.Solid(50, 94, 34, 74, 66, 74);
                     p.Solid(6, 50, 26, 34, 26, 66);
                     p.Solid(94, 50, 74, 34, 74, 66);
+                    break;
+                case "heat": // a road with a stretch of it marked: a line, thick where the traffic is
+                    p.Line(12, 80, 40, 80, 9);
+                    p.Line(40, 80, 40, 46, 9);
+                    p.Line(40, 46, 62, 46, 19);
+                    p.Line(62, 46, 62, 20, 9);
+                    p.Line(62, 20, 88, 20, 9);
                     break;
                 case "zone": // a house on its square of ground
                     p.Line(14, 88, 86, 88, 8);

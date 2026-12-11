@@ -60,6 +60,14 @@ namespace Traffic.Sim
         public Vec[] Mid;
         public double[] MidAt;
         public double MidS;
+        /// <summary>
+        /// For a place left forwards: the way out to the lane down the middle, where the car
+        /// stands, MidOutS along the lane beside it, until that lane is clear to go on into. (A
+        /// car that backs out backs along Mid, which leaves it there the same.)
+        /// </summary>
+        public Vec[] MidOut;
+        public double[] MidOutAt;
+        public double MidOutS;
     }
 
     /// <summary>A strip of pavement that is a lot's own: a driveway from the road to where its cars stand, or the way round to its car park.</summary>
@@ -91,6 +99,8 @@ namespace Traffic.Sim
         public List<Paving> Strips = new List<Paving>();
         /// <summary>How far along the lane a car comes out on to the road where it has no place of its own.</summary>
         public double OutS;
+        /// <summary>The lot stands back from its road: its places share one driveway and an apron (both in Strips), not a strip to each place.</summary>
+        public bool SharedDrive;
         /// <summary>The lot is reached by an alley that others share.</summary>
         public bool ByAlley;
         /// <summary>The places are bays in a car park behind the building.</summary>
@@ -704,6 +714,19 @@ namespace Traffic.Sim
                                 onRoad++;
                                 continue;
                             }
+                            // Or as far as the lane down the middle, with only its own side of the road clear.
+                            if (berth.Mid != null && Cars.Count < MaxCars && MiddleOutClear(from, berth.CrossL, berth.MidS, berth.MidAt[berth.MidAt.Length - 1] / RollOut, r))
+                            {
+                                double back = berth.MidAt[berth.MidAt.Length - 1];
+                                Car out_ = PutInMiddle(i, r, from, berth.MidS, leaving);
+                                out_.CrossLine = berth.Mid;
+                                out_.CrossLineAt = berth.MidAt;
+                                out_.CrossAlong = back;
+                                out_.CrossSpeed = -RollOut;
+                                SetsOutAcross(out_, from, leaving ? r.Home : r.Place, berth.CrossL);
+                                onRoad++;
+                                continue;
+                            }
                             if (!GivesUpCrossing(r, from, outS))
                             {
                                 r.Along = berth.Hold;
@@ -761,6 +784,17 @@ namespace Traffic.Sim
                                 onRoad++;
                                 continue;
                             }
+                            if (berth.MidOut != null && Cars.Count < MaxCars && MiddleOutClear(from, berth.CrossOutL, berth.MidOutS, berth.MidOutAt[berth.MidOutAt.Length - 1] / RollIn, r))
+                            {
+                                Car out_ = PutInMiddle(i, r, from, berth.MidOutS, leaving);
+                                out_.CrossLine = berth.MidOut;
+                                out_.CrossLineAt = berth.MidOutAt;
+                                out_.CrossAlong = 0;
+                                out_.CrossSpeed = RollIn;
+                                SetsOutAcross(out_, from, leaving ? r.Home : r.Place, berth.CrossOutL);
+                                onRoad++;
+                                continue;
+                            }
                             if (!GivesUpCrossing(r, from, outS))
                             {
                                 r.Along = berth.LeaveHold;
@@ -801,6 +835,12 @@ namespace Traffic.Sim
                     if (Cars.Count < MaxCars && CrossOutClear(from, from.OutS, from.AcrossOutS, 2.5, r))
                     {
                         PutOnRoad(i, r, from, from.Across, from.AcrossOutS, -1.0, leaving);
+                        onRoad++;
+                        continue;
+                    }
+                    if (Cars.Count < MaxCars && MiddleOutClear(from, from.OutS, from.AcrossOutS, 2, r))
+                    {
+                        PutInMiddle(i, r, from, from.AcrossOutS, leaving);
                         onRoad++;
                         continue;
                     }
@@ -874,6 +914,138 @@ namespace Traffic.Sim
         /// <summary>How long turning in across the road takes, from leaving the lane to being clear of the lanes crossed, seconds.</summary>
         private const double CrossInTime = 3;
 
+        /// <summary>How many of the cars that came out across the road did it in two goes: over to the lane down the middle, and on from there when the lane beside it was clear.</summary>
+        public int LeftTurnsOutByMiddle;
+        /// <summary>How many times a car waiting on its lot to come out across the road gave that up and went the way its own side runs (these are counted in LeftTurnsGivenUp too).</summary>
+        public int LeftOutsGivenUp;
+        /// <summary>How long a car stands in the middle of the road waiting for a gap in the lane beside it before it eases in wherever there is room for it, seconds.</summary>
+        private const double MiddleLetIn = 15;
+
+        /// <summary>
+        /// Whether a car can come out across the road as far as the lane down the middle: the
+        /// lanes on its own side clear to cross, and the middle nobody's where it will stand, so
+        /// far along the lane over the road. It does not need that lane clear: that is the point.
+        /// </summary>
+        private bool MiddleOutClear(Door door, double alongDoorLane, double spot, double seconds, Resident r)
+        {
+            if (!door.Middle || !MiddleWaits || !MiddleOuts) return false;
+            Lane over = Lanes[door.Across];
+            const double half = 2.25;
+            if (spot < MiddleFrom || spot > over.Length - MiddleFrom) return false;
+            double waited = r.CrossSince < 0 ? 0 : Time - r.CrossSince;
+            if (!CrossClear(door, alongDoorLane, seconds, null, waited)) return false;
+            if (MiddleBusy(over, spot - 9, spot + 9, null) || !BayClear(door, spot)) return false;
+            if (door.BayOpp >= 0 && spot - half - 6 < door.BayOppAt)
+            {
+                // It would stand in the left-turn lane of its own side's traffic, facing it: not with anybody there, or coming.
+                foreach (Car c in byLane[door.BayOpp])
+                {
+                    double at = c.Lane == door.BayOpp ? c.S : c.GhostLane == door.BayOpp ? c.S + c.GhostOff : c.Ghost2Lane == door.BayOpp ? c.S + c.Ghost2Off : double.NaN;
+                    if (double.IsNaN(at)) continue;
+                    double there = door.BayOppAt - at;
+                    if (there + c.Len / 2 > spot - half - 6 && there - c.Len / 2 < spot + half + (c.V > 0.5 ? 30 : 6)) return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Set a resident's car in the lane down the middle of the road, as it comes out of a door
+        /// on the far side: counted along the lane it will go on into, a lane's width to its
+        /// left, and not in that lane's traffic until it moves over (PerceiveMiddle).
+        /// </summary>
+        private Car PutInMiddle(int index, Resident r, Door from, double spot, bool leaving)
+        {
+            Car car = PutOnRoad(index, r, from, from.Across, spot, 0, leaving);
+            byLane[from.Across].Remove(car);
+            car.Mid = car.MidOut = true;
+            car.MidFrom = spot - 100;
+            car.MidSlide = 1;
+            car.MidTo = spot;
+            car.MidLat = car.Lat = -NetworkBuilder.LaneW;
+            car.MidBay = from.Bay;
+            car.MidBayAt = from.BayAt;
+            car.MidOpp = -1;
+            car.AcrossWait = 0;
+            double half = car.Len / 2;
+            if (from.BayOpp >= 0 && spot - half - 1 < from.BayOppAt)
+            {
+                car.MidOpp = from.BayOpp;
+                car.MidOppS = Geo.Clamp(from.BayOppAt - spot, 0.05, Lanes[from.BayOpp].Length - 0.05);
+                car.MidBlock = new Car { Id = car.Id, Vehicle = car.Vehicle, Len = car.Len, Wid = car.Wid, Drv = car.Drv, Resident = -1, Lane = car.MidOpp, S = car.MidOppS };
+            }
+            UpdatePose(car);
+            midCars.Add(car);
+            LeftTurnsOutByMiddle++;
+            return car;
+        }
+
+        /// <summary>
+        /// A car standing in the middle of the road, come out of a driveway on the far side: it
+        /// waits for the lane beside it to be clear, as a car at the roadside does, and then
+        /// comes over into it. After a while with no such gap it takes any place there is room
+        /// for it in, with nobody close behind at speed: traffic that is crawling lets it in.
+        /// </summary>
+        private void PerceiveMiddleOut(Car car)
+        {
+            car.ANext = Geo.Clamp(-car.V / 0.3, -DriverModel.MaxBrake, 0);
+            car.Gap = 1000;
+            car.LeadV = 0;
+            car.LeaderId = -1;
+            car.WantSide = 0;
+            car.Urgency = 0;
+            car.State = CarState.Merge;
+            car.Blinker = car.Signals ? 1 : 0;
+            car.AcrossWait += Dt;
+            if (!LaneClear(car.Lane, car.S, 0) && !(car.AcrossWait > MiddleLetIn && RoomBeside(car))) return;
+            // (Until it is most of the way over it is still in the way of anybody else in the middle: MidGoing. One was
+            // counted out of the middle the moment it set off, and the next car was put down where it still stood.)
+            car.Mid = car.MidOut = false;
+            car.MidGoing = true;
+            car.MidTo = car.S + 15;
+            car.MidBay = car.MidOpp = -1;
+            car.GhostLane = -1;
+            car.LcFrom = car.Lat;
+            car.LcT = 0;
+            car.LcDur = 2.5;
+            car.AcrossWait = 0;
+            byLane[car.Lane].Add(car);
+            byLaneUsed.Add(car.Lane);
+            SeenInLane(car);
+        }
+
+        /// <summary>Whether there is room in its lane beside a car standing in the middle of the road: nobody alongside, and nobody close behind at more than a crawl.</summary>
+        private bool RoomBeside(Car car)
+        {
+            double half = car.Len / 2;
+            bool room = true;
+            Car behind = null;
+            double nearest = double.MaxValue;
+            foreach (Car c in byLane[car.Lane])
+            {
+                double at = c.Lane == car.Lane ? c.S : c.GhostLane == car.Lane ? c.S + c.GhostOff : c.Ghost2Lane == car.Lane ? c.S + c.Ghost2Off : double.NaN;
+                if (double.IsNaN(at)) continue;
+                double ahead = at - car.S;
+                if (Math.Abs(ahead) < c.Len / 2 + half + 1.5) room = false;
+                if (ahead < 0 && c.V > 1.5 && -ahead < c.Len / 2 + half + 2 + c.V * 2.5) room = false;
+                // The first car that is wholly behind it: the one to let it in.
+                if (c.Lane == car.Lane && ahead + c.Len / 2 < -half - 0.5 && -ahead < nearest)
+                {
+                    nearest = -ahead;
+                    behind = c;
+                }
+            }
+            // A queue standing nose to tail beside it never leaves room: the driver behind holds back a car's length, as
+            // drivers do, and the room opens when the queue moves on. (One stood sixteen minutes in the middle of a jammed avenue.)
+            if (!room && behind != null && nearest < 40)
+            {
+                behind.LetInLane = car.Lane;
+                behind.LetInAt = car.S - half - 2.5;
+                behind.LetInUntil = Time + 0.5;
+            }
+            return room;
+        }
+
         /// <summary>
         /// A car has set out from a door across the road. It is in the lane it is making for, as far as the traffic goes;
         /// in the lane it is about to cross it is seen as well, at the place it will cross, from this moment on.
@@ -909,6 +1081,7 @@ namespace Traffic.Sim
             r.OutAcross = false;
             r.CrossSince = -1;
             LeftTurnsGivenUp++;
+            LeftOutsGivenUp++;
             return true;
         }
 
@@ -1069,6 +1242,8 @@ namespace Traffic.Sim
 
         /// <summary>Whether cars wait in the lane down the middle of a road to turn across it, where it has one. Off, they wait in their own lane as on any other road.</summary>
         public bool MiddleWaits = true;
+        /// <summary>Whether a car coming out of a driveway across such a road may do it in two goes, standing in the middle between them.</summary>
+        public bool MiddleOuts = true;
         /// <summary>How many of the turns in across the road were made from the lane down its middle.</summary>
         public int LeftTurnsFromMiddle;
         /// <summary>How long a driver waits in the lane down the middle of the road for a gap, where nobody is held up by it, before getting back into their lane and going round.</summary>
@@ -1145,6 +1320,9 @@ namespace Traffic.Sim
             if (!MiddleFree(car, door, at, ref limit)) return false;
             double slide = Math.Min(wants, Math.Min(limit - 2.5, over) - car.S);
             if (slide < MiddleSlideLeast) return false;
+            // And not at a speed it could not stop from by where it has to: a car making for the left-turn lane ahead, still
+            // at 40 mph with its door a block on, pulled over 15 m behind one standing in the middle and ran into it.
+            if (Math.Min(limit, at) - car.S < car.V * car.V / 6 + 3) return false;
             // Whoever is ahead in its own lane has to be clear of it until it is most of the way over.
             foreach (var e in laneCars[car.Lane])
             {
@@ -1298,6 +1476,11 @@ namespace Traffic.Sim
         /// </summary>
         private void PerceiveMiddle(Car car)
         {
+            if (car.MidOut)
+            {
+                PerceiveMiddleOut(car);
+                return;
+            }
             Derived d = DeriveFor(car);
             Door door = Doors[car.Door];
             Lane lane = Lanes[car.Lane];
@@ -1363,15 +1546,17 @@ namespace Traffic.Sim
             bool another = Routes.TurnToward(Routes.CostToLane(door.Lane), lane, car.Vehicle.CanUTurn, out round)
                 || (lane.Connectors == null && Routes.TurnBack[lane.Id] >= 0 && !double.IsInfinity(Routes.CostToLane(door.Lane)[Routes.TurnBack[lane.Id]]));
             if (!goneBy && !another) return;
-            if (!LaneClear(car.Lane, car.S, 0)) return;
+            if (!LaneClear(car.Lane, car.S, 0) && !(car.AcrossWait > MiddlePatience + MiddleLetIn && RoomBeside(car))) return;
             // Back into its lane, as a car pulls out from the side of the road, and on.
             car.Mid = false;
+            car.MidGoing = true;
+            car.MidTo = car.S + 15;
             car.MidBay = car.MidOpp = -1;
-            midCars.Remove(car);
             car.GhostLane = -1;
             car.LcFrom = car.Lat;
             car.LcT = 0;
             car.LcDur = 2.5;
+            SeenInLane(car);
             GiveUpPlace(car);
             car.NoAcross = true;
             car.DoorAhead = false;
@@ -1529,6 +1714,11 @@ namespace Traffic.Sim
                 if (c.Mid)
                 {
                     // In the lane down the middle of the road: in nobody's way, but where it is still pulling out of its lane.
+                    if (c.Ghost2Lane >= 0 && c.Ghost2Lane != c.GhostLane)
+                    {
+                        byLane[c.Ghost2Lane].Add(c);
+                        byLaneUsed.Add(c.Ghost2Lane);
+                    }
                     if (c.GhostLane < 0) continue;
                     byLane[c.GhostLane].Add(c);
                     byLaneUsed.Add(c.GhostLane);
@@ -1611,7 +1801,7 @@ namespace Traffic.Sim
             Door door = Doors[car.Door];
             double direct = AlongTo(car, door.Lane, door.S);
             if (!double.IsNaN(direct) || door.Across < 0 || car.NoAcross || !LeftTurns) return direct;
-            double over = AlongTo(car, door.Across, car.Mid ? car.MidTo : AcrossAt(car, door));
+            double over = AlongTo(car, door.Across, car.Mid && !car.MidOut ? car.MidTo : AcrossAt(car, door));
             across = !double.IsNaN(over);
             return over;
         }
@@ -1652,6 +1842,7 @@ namespace Traffic.Sim
         private bool TurnsIn(Car car)
         {
             bool across, viaMiddle = false;
+            if (car.MidOut) return false;
             double to = ToDoor(car, out across);
             if (double.IsNaN(to) || !car.DoorAhead) return false;
             Door door = Doors[car.Door];

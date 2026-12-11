@@ -107,6 +107,7 @@ namespace Traffic.Lab
             bool keepRight = Sim == null || Sim.KeepRight;
             if (roads != null) roads.Destroy();
             if (carViews != null) carViews.Destroy();
+            if (heat != null) heat.Destroy();
             selected = -1;
             selectedNode = -1;
             follow = false;
@@ -127,6 +128,22 @@ namespace Traffic.Lab
             roads = new RoadView(world, transform);
             carViews = new CarViews(transform);
             roads.Night = carViews.Night = Mathf.SmoothStep(0, 1, dusk);
+            // The traffic map, if it is switched on, carries over to the new roads: its colors start again from nothing.
+            heat = new HeatView(world, transform);
+            heat.Show(heatOn);
+            Sim.TrackHeat = heatOn;
+        }
+
+        /// <summary>The traffic map laid over the roads, and whether it is shown.</summary>
+        private HeatView heat;
+        private bool heatOn;
+
+        /// <summary>Show or hide the traffic map. The traffic only keeps the record it is drawn from while it is shown.</summary>
+        private void SetHeat(bool on)
+        {
+            heatOn = on;
+            if (heat != null) heat.Show(on);
+            if (Sim != null) Sim.TrackHeat = on;
         }
 
         // ------------------------------------------------------------ drawing roads
@@ -896,6 +913,7 @@ namespace Traffic.Lab
 
             roads.Update(Sim.Junctions, Sim.Time);
             carViews.Sync(Sim.Cars, Sim.OffRoad, Sim.Time, selected);
+            if (heatOn && heat != null) heat.Sync(Sim.Heat, Time.unscaledTime);
             UpdateSensorLines();
             ShowGhost();
 

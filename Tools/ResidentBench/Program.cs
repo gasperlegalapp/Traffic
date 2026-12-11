@@ -100,7 +100,7 @@ public static class Program
             line.Append(at(end.X, end.Y));
             svg.Append("<polyline points='" + line + "' fill='none' stroke='#3d4046' stroke-width='" + n(3.66 * scale) + "'/>");
         }
-        string[] ground = { "", "#8fbf6c", "#a9acae", "#a9acae" }, walls = { "", "#d98a6a", "#6f97d6", "#d9b84a" };
+        string[] ground = { "", "#8fbf6c", "#a9acae", "#8a857c" }, walls = { "", "#d98a6a", "#6f97d6", "#b99a3f" };
         Func<double, double, double, double, string, string> box = (bx0, by0, bx1, by1, fill) => "<rect x='" + n((bx0 - x0) * scale) + "' y='" + n((y1 - by1) * scale) + "' width='" + n((bx1 - bx0) * scale) + "' height='" + n((by1 - by0) * scale) + "' fill='" + fill + "'/>";
         foreach (Lot lot in world.Lots)
         {
@@ -114,9 +114,18 @@ public static class Program
         foreach (Door door in world.Doors)
         {
             // A home's places are laid for as many cars as it will ever keep; only those it has yet are paved and used.
-            bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays;
+            bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays && !door.SharedDrive;
             int paved = home ? Driveways.Open(world.Lots[door.Lot], door) : door.Strips.Count;
             for (int k = 0; k < door.Strips.Count && k < paved; k++) svg.Append("<polyline points='" + points(door.Strips[k].Line) + "' fill='none' stroke='" + (door.ByAlley ? "#bdb9a8" : "#cfcdc4") + "' stroke-width='" + n(2 * door.Strips[k].Half * scale) + "' stroke-linejoin='round'/>");
+        }
+        // What stands about the works: stacks as black rings, tanks as pale discs, containers as colored bars, the rest as small marks.
+        foreach (Yards.WorksThing t in Yards.Works(world))
+        {
+            string c = at(t.At.X, t.At.Y), cx = c.Split(',')[0], cy = c.Split(',')[1];
+            if (t.Kind == Yards.WorksKind.Stack) svg.Append("<circle cx='" + cx + "' cy='" + cy + "' r='" + n(0.9 * scale) + "' fill='#7a4a3a' stroke='#1d1b1a' stroke-width='" + n(0.35 * scale) + "'/>");
+            else if (t.Kind == Yards.WorksKind.Tank) svg.Append("<circle cx='" + cx + "' cy='" + cy + "' r='" + n(1.5 * scale) + "' fill='#c3c7ca' stroke='#70757a' stroke-width='1'/>");
+            else if (t.Kind == Yards.WorksKind.Container) svg.Append("<rect x='" + n(-3.03 * scale) + "' y='" + n(-1.22 * scale) + "' width='" + n(6.06 * scale) + "' height='" + n(2.44 * scale) + "' fill='" + new[] { "#9c4a32", "#35618a", "#4c7a55", "#8a8f94", "#b07a2e" }[t.Seed % 5] + "' transform='translate(" + cx + " " + cy + ") rotate(" + n(-t.Heading * 180 / Math.PI) + ")'/>");
+            else svg.Append("<circle cx='" + cx + "' cy='" + cy + "' r='" + n((t.Kind == Yards.WorksKind.Scrap ? 1.5 : 0.9) * scale) + "' fill='" + (t.Kind == Yards.WorksKind.Crates ? "#a98455" : t.Kind == Yards.WorksKind.Drums ? "#2f4a6b" : "#6b4630") + "'/>");
         }
         foreach (Lot lot in world.Lots)
         {
@@ -290,6 +299,19 @@ public static class Program
             Road(map, "s2", -6, 0, -6, -12);
             add("A winding street", map, -17, -16, 17, 16);
         }
+        {
+            // As in the player's picture: a street round a quarter turn, with shops inside the bend and works standing
+            // back from it on the outside, two and three squares off the road.
+            var map = new EditableMap();
+            Road(map, "s2", -14, 0, 0, 0);
+            Road(map, "s2", 0, 0, 6, 6, 6 * k, 6 - 6 * k);
+            Road(map, "s2", 6, 6, 6, 16);
+            map.SetZone(-6, 2, 3, 8, ZoneKind.Commercial);
+            map.SetZone(-12, -4, -2, -2, ZoneKind.Residential);
+            map.SetZone(7, -3, 11, 4, ZoneKind.Industrial);
+            map.SetZone(2, -5, 6, -3, ZoneKind.Industrial);
+            scenes.Add(new System.Collections.Generic.KeyValuePair<string, EditableMap>("Works standing back from a bend", map));
+        }
         return scenes;
     }
 
@@ -303,8 +325,10 @@ public static class Program
     private static void DrawScenes(string file)
     {
         var page = new System.Text.StringBuilder("<html><body style='margin:12px;font:14px sans-serif'>");
+        string only = Environment.GetEnvironmentVariable("BENCH_SCENE");
         foreach (var scene in Scenes())
         {
+            if (only != null && !scene.Key.Contains(only)) continue;
             string said, svg = "", ran;
             try
             {

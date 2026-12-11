@@ -199,6 +199,13 @@ namespace Traffic.Sim
         /// along the lane over MidSlide meters, and stops at MidTo to wait for its gap.
         /// </summary>
         public bool Mid;
+        /// <summary>In the middle of the road the other way about: come out of a driveway on the far side, and standing there until the lane beside it is clear to go on into.</summary>
+        public bool MidOut;
+        /// <summary>Coming back out of the middle of the road into its lane: it is in the lane's traffic again, and still in the way of anybody else in the middle until it is most of the way over.</summary>
+        public bool MidGoing;
+        /// <summary>Letting somebody in from the middle of the road: no further than this along this lane, until then.</summary>
+        public int LetInLane = -1;
+        public double LetInAt, LetInUntil;
         public double MidFrom, MidSlide, MidTo;
         /// <summary>How far to one side of its lane it was when it began to pull over (still finishing a move into that lane).</summary>
         public double MidLat;
@@ -831,6 +838,28 @@ namespace Traffic.Sim
             DetectCrashes();
             Tick++;
             Time = Tick * Dt;
+            if (TrackHeat && Tick % HeatEvery == 0) FeelHeat();
+        }
+
+        /// <summary>Whether to keep the record the traffic map is drawn from (Heat). Off, nothing is kept and nothing is spent on it.</summary>
+        public bool TrackHeat;
+        /// <summary>How held up traffic has been lately along every lane: null until TrackHeat has been on for a step.</summary>
+        public Heat Heat;
+        /// <summary>The record is brought up to date every so many steps (half a second).</summary>
+        private const int HeatEvery = 15;
+
+        private void FeelHeat()
+        {
+            if (Heat == null) Heat = new Heat(World);
+            foreach (Car car in Cars)
+            {
+                // Not somebody waiting in the middle of the road to turn, or crossing it: they are out of the traffic.
+                if (car.Gone || car.Mid || car.CrossLine != null) continue;
+                // How fast it is going against how fast its driver means to here, which already allows for bends, turns and doors.
+                double means = Math.Max(car.V0, 2.5);
+                Heat.Mark(car.Lane, car.S, car.V * HeatEvery * Dt, car.Loading ? 1 : car.V / means, car.Crashed);
+            }
+            Heat.Settle(HeatEvery * Dt);
         }
 
         private void BuildLists()
@@ -851,7 +880,11 @@ namespace Traffic.Sim
                     midCars.Add(car);
                     if (car.MidOpp >= 0) laneCars[car.MidOpp].Add(new Entry { Car = car.MidBlock, S = car.MidOppS });
                 }
-                else laneCars[car.Lane].Add(new Entry { Car = car, S = car.S });
+                else
+                {
+                    laneCars[car.Lane].Add(new Entry { Car = car, S = car.S });
+                    if (car.MidGoing) midCars.Add(car);
+                }
                 if (car.GhostLane >= 0)
                 {
                     double gs = car.S + car.GhostOff;
@@ -881,6 +914,19 @@ namespace Traffic.Sim
                     active.Add(new ActiveCar { Car = car, Conn = conn, U = u });
                 }
             }
+        }
+
+        /// <summary>
+        /// Put a car into its lane's list for the rest of this step: one that has just come back into the lane's
+        /// traffic from the middle of the road, after the lists were made. (Without it a driver changing lanes later
+        /// in the same step took the lane for empty, and the two came into it from either side at once.)
+        /// </summary>
+        private void SeenInLane(Car car)
+        {
+            var list = laneCars[car.Lane];
+            int at = 0;
+            while (at < list.Count && (list[at].S < car.S || (list[at].S == car.S && list[at].Car.Id < car.Id))) at++;
+            list.Insert(at, new Entry { Car = car, S = car.S });
         }
 
         private void UpdatePose(Car car)
@@ -1232,6 +1278,8 @@ namespace Traffic.Sim
             // Come to its door from over the road, it stands in its lane until there is a gap to turn across.
             double crossAt;
             if (car.Door >= 0 && WaitsToCross(car, out crossAt)) StopFor(crossAt, Binding.Yield);
+            // Holding back to let somebody in from the middle of the road.
+            if (Time < car.LetInUntil && car.LetInLane == lane.Id && car.LetInAt - car.S - half > -1) StopFor(Math.Max(car.LetInAt - car.S - half, 0), Binding.Coop);
 
             // School buses (Ohio Revised Code 4511.75).
             if (car.Vehicle.Kind == VehicleKind.SchoolBus)
@@ -2388,6 +2436,7 @@ namespace Traffic.Sim
                     yaw = Math.Atan2(-(car.Lat - before) / Dt, Math.Max(car.V, 3));
                     if (f >= 0.5) car.GhostLane = -1;
                     if (f >= 1) { car.Lat = 0; car.LcOut = -1; }
+                    if (car.MidGoing && (f >= 1 || car.Lat > -1.0)) car.MidGoing = false;
                 }
                 else if (car.Mid)
                 {

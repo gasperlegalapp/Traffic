@@ -1174,6 +1174,7 @@ namespace Traffic.Lab
         /// <summary>Show the current lights.</summary>
         public void Update(List<Junction> junctions, double time)
         {
+            if (zones != null) zones.Update(Time.time, night);
             bool flash = time % 1 < 0.5;
             // A light has the sun to compete with by day, so its glow is kept gentler then.
             float glow = Mathf.Lerp(0.5f, 0.95f, night);

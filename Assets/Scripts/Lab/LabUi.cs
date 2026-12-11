@@ -146,6 +146,7 @@ namespace Traffic.Lab
             dock.Building = building;
             dock.Paused = paused;
             dock.Night = night;
+            dock.Heat = heatOn;
             dock.CanUndo = undo.Count > 0;
             dock.CanRedo = redo.Count > 0;
             dock.Tool = pen.Tool;
@@ -496,6 +497,9 @@ namespace Traffic.Lab
                     break;
                 case DockKind.Night:
                     SetNight(!night);
+                    break;
+                case DockKind.Heat:
+                    SetHeat(!heatOn);
                     break;
                 case DockKind.Pause:
                     paused = !paused;
@@ -1182,6 +1186,7 @@ namespace Traffic.Lab
                         else if (Key(e, Act.Lanes)) pen.Tool = RoadPen.Lane;
                         else if (Key(e, Act.Signs)) pen.Tool = RoadPen.Signs;
                         else if (Key(e, Act.Night)) SetNight(!night);
+                        else if (Key(e, Act.Heat)) SetHeat(!heatOn);
                         else if (Key(e, Act.Replace)) pen.Tool = RoadPen.Replace;
                         else if (Key(e, Act.Bulldoze)) pen.Tool = RoadPen.Bulldoze;
                         else if (Key(e, Act.Grid))
@@ -1201,6 +1206,7 @@ namespace Traffic.Lab
                         paused = false;
                     }
                     else if (Key(e, Act.Night)) SetNight(!night);
+                    else if (Key(e, Act.Heat)) SetHeat(!heatOn);
                     else if (Key(e, Act.StepOnce))
                     {
                         paused = true;

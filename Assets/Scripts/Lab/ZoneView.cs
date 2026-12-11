@@ -35,6 +35,15 @@ namespace Traffic.Lab
         private GameObject drivesObject;
         private readonly Dictionary<string, List<ArtModel>> shelves = new Dictionary<string, List<ArtModel>>();
         private readonly Material[][] paints = new Material[ArtKit.RoofSchemes][];
+        /// <summary>The same paint with soot on it, for a works.</summary>
+        private Material[] sooty;
+        private readonly WorksView works;
+
+        /// <summary>Let what moves here move: the smoke over the works.</summary>
+        public void Update(float now, float night)
+        {
+            if (works != null) works.Update(now, night);
+        }
 
         /// <summary>
         /// Whether the squares that have buildings on them show their zone's color too. They do
@@ -74,6 +83,7 @@ namespace Traffic.Lab
             // The ground of each lot: a lawn for a home, pavement for a shop or a works.
             var lawns = new SurfaceBuilder(6);
             var yards = new SurfaceBuilder(6);
+            var grime = new SurfaceBuilder(6);
             foreach (Lot lot in world.Lots)
             {
                 // The whole lot, the yard behind the building included. It lies under the roads' own surface (0.03), so
@@ -86,12 +96,14 @@ namespace Traffic.Lab
                     new Vec(low.X + edge, low.Y + edge), new Vec(high.X - edge, low.Y + edge),
                     new Vec(high.X - edge, high.Y - edge), new Vec(low.X + edge, high.Y - edge), new Vec(low.X + edge, low.Y + edge),
                 };
-                (lot.Kind == ZoneKind.Residential ? lawns : yards).Fan(new Vec((low.X + high.X) / 2, (low.Y + high.Y) / 2), ring, 0.022f);
+                (lot.Kind == ZoneKind.Residential ? lawns : lot.Kind == ZoneKind.Industrial ? grime : yards).Fan(new Vec((low.X + high.X) / 2, (low.Y + high.Y) / 2), ring, 0.022f);
             }
             if (world.Lots.Count > 0)
             {
                 MeshKit.Spawn("Lawns", lawns.Build(), MeshKit.Lit(MeshKit.Hex(0x6fa456), 0.02f), root, false);
                 MeshKit.Spawn("Yards", yards.Build(), MeshKit.Lit(MeshKit.Hex(0x9a9d9f), 0.05f), root, false);
+                // A works stands on darker, dirtier ground than a shop does.
+                if (!grime.Empty) MeshKit.Spawn("Works yards", grime.Build(), MeshKit.Lit(MeshKit.Hex(0x77736b), 0.03f), root, false);
             }
 
             // Driveways: a short straight strip of concrete square off the road, as far in as its car stands; and the way
@@ -125,6 +137,9 @@ namespace Traffic.Lab
                 hedge++;
             }
             if (!hedges.Empty) MeshKit.Spawn("Hedges", hedges.Build(), ArtKit.Canopy, root, true);
+
+            // What stands about the works, and the smoke from their stacks.
+            works = new WorksView(world, root);
 
             // The buildings.
             parent = new GameObject("Buildings").transform;
@@ -162,7 +177,7 @@ namespace Traffic.Lab
             foreach (Door door in world.Doors)
             {
                 // A home's places are laid for as many cars as it will ever have, one strip to a place: only those in use are paved.
-                bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays;
+                bool home = door.Kind == ZoneKind.Residential && !door.ByAlley && !door.Bays && !door.SharedDrive;
                 int open = home ? Driveways.Open(world.Lots[door.Lot], door) : door.Strips.Count;
                 for (int k = 0; k < door.Strips.Count && k < open; k++) Pave(drives, world, door.Strips[k].Line, door.Strips[k].Half, door.Strips[k].Lane, door.Side, 0.045f);
             }
@@ -192,8 +207,19 @@ namespace Traffic.Lab
                 bool kit = Footprints.Kit[((int)lot.Kind - 1) * 3 + lot.Size - 1][pick];
                 int roof = lot.Kind == ZoneKind.Residential && kit ? (lot.Seed >> 4) % ArtKit.RoofSchemes : 0;
                 if (paints[roof] == null) paints[roof] = new[] { ArtKit.Roofed(roof), ArtKit.Roofed(roof) };
-                go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), paints[roof][0], parent);
-                go.GetComponent<MeshRenderer>().sharedMaterials = paints[roof];
+                Material[] paint = paints[roof];
+                if (lot.Kind == ZoneKind.Industrial)
+                {
+                    // A works is the color it was painted with years of soot on it: the player asked for industry to look dirtier.
+                    if (sooty == null)
+                    {
+                        sooty = new[] { new Material(paints[0][0]), new Material(paints[0][1]) };
+                        foreach (Material m in sooty) m.color = new Color(0.78f, 0.74f, 0.68f, 1);
+                    }
+                    paint = sooty;
+                }
+                go = MeshKit.Spawn(model.Name, ArtKit.MeshOf(model), paint[0], parent);
+                go.GetComponent<MeshRenderer>().sharedMaterials = paint;
                 go.transform.localScale = new Vector3(across, across, across);
                 go.transform.position = MeshKit.ToWorld(lot.Stand.X, lot.Stand.Y, 0.04f);
             }
