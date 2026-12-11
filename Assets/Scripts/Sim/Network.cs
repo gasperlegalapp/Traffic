@@ -50,6 +50,8 @@ namespace Traffic.Sim
         public int Road = -1, RoadLanes;
         /// <summary>Its road has ground down the middle, between the two ways (a median): nobody turns across it except at an intersection.</summary>
         public bool Divided;
+        /// <summary>Its road has a lane for turning down the middle, between the two ways: paved, and nobody's to drive along.</summary>
+        public bool Middle;
         /// <summary>Neighbor lanes going the same way. A lane can have several along its length.</summary>
         public List<int> Lefts = new List<int>();
         public List<int> Rights = new List<int>();

@@ -572,6 +572,30 @@ namespace Traffic.Sim
                 door.AcrossOutS = firstOut;
                 door.Facing = facing.ToArray();
                 door.FacingS = facingS.ToArray();
+                if (!other.Middle) continue;
+                // A lane for turning down the middle: which of it is nobody's, and which is a left-turn lane on the way in to an intersection.
+                door.Middle = true;
+                door.MidLo = MiddleRoom;
+                door.MidHi = other.Length - MiddleRoom;
+                foreach (Lane o in road)
+                {
+                    if (o.Slot >= 0) continue;
+                    PathPose a = o.Path.At(0), b = o.Path.At(o.Length);
+                    double sa = other.Path.Project(a.X, a.Y).S, sb = other.Path.Project(b.X, b.Y).S, lo = Math.Min(sa, sb), hi = Math.Max(sa, sb);
+                    if (Math.Cos(a.H - other.Path.At(sa).H) > 0.7)
+                    {
+                        door.Bay = o.Id;
+                        door.BayAt = lo;
+                    }
+                    else
+                    {
+                        door.BayOpp = o.Id;
+                        door.BayOppAt = hi;
+                    }
+                    if (lo + hi < other.Length) door.MidLo = Math.Max(door.MidLo, hi + 4);
+                    else door.MidHi = Math.Min(door.MidHi, lo - 4);
+                }
+                if (door.Berths != null) foreach (Berth berth in door.Berths) if (berth.Cross != null) MidIn(berth, other);
             }
         }
 
@@ -593,6 +617,28 @@ namespace Traffic.Sim
             berth.CrossS = from;
             berth.CrossL = lane.Path.Project(q.X, q.Y).S;
             return true;
+        }
+
+        /// <summary>The middle of the road is left alone this close to either end of it.</summary>
+        private const double MiddleRoom = 8;
+
+        /// <summary>The way in to a place from the lane down the middle of the road, which lies a lane to the left of the lane over the road.</summary>
+        private static void MidIn(Berth berth, Lane other)
+        {
+            PathPose q = PoseIn(berth, berth.Turned);
+            double hx = Math.Cos(q.H), hy = Math.Sin(q.H), s, meets;
+            Projection start = other.Path.Project(q.X, q.Y);
+            if (!Meet(other, start.S, q.X, q.Y, -hx, -hy, out s, out meets, NetworkBuilder.LaneW) || meets < 3) return;
+            double r = Math.Min(CrossTurn, meets - 0.5), from = s - r;
+            if (from < CrossRoom || s > other.Length - CrossRoom) return;
+            PathPose p = other.Path.At(from);
+            var sets = new Vec(p.X - Math.Sin(p.H) * NetworkBuilder.LaneW, p.Y + Math.Cos(p.H) * NetworkBuilder.LaneW);
+            var turnsIn = new Vec(q.X - hx * (meets - r), q.Y - hy * (meets - r));
+            List<Vec> line = Curve(sets, Math.Cos(p.H), Math.Sin(p.H), turnsIn, hx, hy, 10);
+            Straight(line, new Vec(q.X, q.Y));
+            berth.Mid = line.ToArray();
+            berth.MidAt = Measure(line);
+            berth.MidS = from;
         }
 
         /// <summary>The way out forwards from a place to the lane over the road. False if there is no room for it.</summary>
@@ -624,7 +670,7 @@ namespace Traffic.Sim
         }
 
         /// <summary>Where a straight line from a point meets a lane, starting the search near a place along it: how far along the lane, and how far along the line. False if it does not meet it squarely, or not at all.</summary>
-        private static bool Meet(Lane lane, double near, double ax, double ay, double ux, double uy, out double s, out double meets)
+        private static bool Meet(Lane lane, double near, double ax, double ay, double ux, double uy, out double s, out double meets, double left = 0)
         {
             s = near;
             meets = 0;
@@ -633,8 +679,10 @@ namespace Traffic.Sim
                 PathPose p = lane.Path.At(s);
                 double dx = Math.Cos(p.H), dy = Math.Sin(p.H), cross = ux * dy - uy * dx;
                 if (Math.Abs(cross) < 0.5) return false;
-                meets = -((ax - p.X) * dy - (ay - p.Y) * dx) / cross;
-                double along = (ax + ux * meets - p.X) * dx + (ay + uy * meets - p.Y) * dy;
+                // (Or the line so far to the left of the lane, as its traffic sees it.)
+                double px = p.X - dy * left, py = p.Y + dx * left;
+                meets = -((ax - px) * dy - (ay - py) * dx) / cross;
+                double along = (ax + ux * meets - px) * dx + (ay + uy * meets - py) * dy;
                 s += along;
                 if (s < 0 || s > lane.Length) return false;
                 if (Math.Abs(along) < 0.05) return true;

@@ -3384,6 +3384,9 @@ namespace Traffic.Sim
                 {
                     // The turning lane is used at each end of the road by the traffic arriving there, where there is a left to take.
                     // In a median it is all there is of it: the builder stops the grass short to make room.
+                    // (Shorter was tried for a paved middle, three tenths, to leave more of that lane for turning into driveways
+                    // from: but nobody may change lanes in the last 20 m before a stop line, a lane of 28 m left 6 m to get into
+                    // it in, and the traffic turning left gave up and went straight on.)
                     double share = Math.Min(70 / Math.Max(length, 1), 0.45);
                     if (joins[run.To] == null && splitTo == null && LeftAhead(run.To, last)) fwd = Plus(fwd, new TrackSpec(-1, 1 - share, 1, Turn.Left));
                     if (joins[run.From] == null && splitFrom == null && LeftAhead(run.From, first)) back = Plus(back, new TrackSpec(-1, 1 - share, 1, Turn.Left));

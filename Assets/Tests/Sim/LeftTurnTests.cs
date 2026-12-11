@@ -236,5 +236,227 @@ namespace Traffic.Tests
             Assert.AreEqual(0, sim.Crashes);
             Assert.Greater(sim.ResidentTrips, 20);
         }
+
+        /// <summary>An avenue with a lane for turning down its middle, homes and shops along it, and streets across it every so many squares.</summary>
+        private static World Avenue(int block, out EditableMap map, bool wide = true)
+        {
+            map = new EditableMap();
+            // Two lanes each way and the lane down the middle, or one each way and the middle.
+            RoadType street = RoadType.ById("s2"), avenue = wide ? RoadType.ById("a4t") : RoadType.With(RoadType.ById("a2p"), 1, 1, RoadType.TurnLane);
+            Assert.IsNull(map.TryAdd(new Vec(-20 * Sq, 0), new Vec(20 * Sq, 0), avenue, true));
+            for (int i = -16; i <= 16; i += block) Assert.IsNull(map.TryAdd(new Vec(i * Sq, -8 * Sq), new Vec(i * Sq, 8 * Sq), street, true));
+            foreach (int j in new[] { -2, -1, 1, 2 })
+            {
+                map.SetZone(-15, j, -1, j, ZoneKind.Residential);
+                map.SetZone(1, j, 15, j, ZoneKind.Commercial);
+            }
+            World world = map.ToWorld();
+            world.Lots = map.Lots(world.ZonedSquares);
+            world.Doors = Driveways.Find(world);
+            return world;
+        }
+
+        [Test]
+        public void TheLaneDownTheMiddleHasAWayInToEveryPlace()
+        {
+            EditableMap map;
+            // (One lane each way and the middle: beside five lanes a lot has no room for places in sight.)
+            World world = Avenue(16, out map, false);
+            int doors = 0, ways = 0, withBay = 0, facingBay = 0;
+            foreach (Door door in world.Doors)
+            {
+                if (door.Across < 0 || !world.Lanes[door.Lane].Middle) continue;
+                doors++;
+                Lane over = world.Lanes[door.Across];
+                Assert.IsTrue(door.Middle);
+                Assert.IsTrue(over.Middle);
+                // Between the two left-turn lanes, one at each end, the middle is nobody's.
+                Assert.Less(door.MidLo, door.MidHi);
+                if (door.Bay >= 0)
+                {
+                    withBay++;
+                    Assert.Less(world.Lanes[door.Bay].Slot, 0);
+                    Assert.Greater(door.BayAt, door.MidHi);
+                }
+                if (door.BayOpp >= 0)
+                {
+                    facingBay++;
+                    Assert.Less(door.BayOppAt, door.MidLo);
+                }
+                if (door.Berths == null) continue;
+                foreach (Berth berth in door.Berths)
+                {
+                    Assert.IsNotNull(berth.Mid, "every place has a way in from the middle of the road");
+                    ways++;
+                    // It sets off from the middle of the road, a lane to the left of the lane beside it, heading the way that lane runs...
+                    PathPose from = over.Path.At(berth.MidS);
+                    double mx = from.X - Math.Sin(from.H) * NetworkBuilder.LaneW, my = from.Y + Math.Cos(from.H) * NetworkBuilder.LaneW;
+                    Assert.Less(Apart(berth.Mid[0], mx, my), 0.05);
+                    double hx = berth.Mid[1].X - berth.Mid[0].X, hy = berth.Mid[1].Y - berth.Mid[0].Y, h = Math.Sqrt(hx * hx + hy * hy);
+                    Assert.Greater((hx * Math.Cos(from.H) + hy * Math.Sin(from.H)) / h, 0.95);
+                    // ...and ends where the way in from the lane itself ends, a lane's width less far round.
+                    Vec last = berth.Mid[berth.Mid.Length - 1], other = berth.Cross[berth.Cross.Length - 1];
+                    Assert.Less(Apart(last, other.X, other.Y), 0.05);
+                    Assert.Less(berth.MidAt[berth.MidAt.Length - 1], berth.CrossAt[berth.CrossAt.Length - 1] - 2);
+                }
+            }
+            TestContext.WriteLine("ACC the middle: doors " + doors + ", ways in from the middle " + ways + ", with a left-turn lane ahead " + withBay + ", with one facing " + facingBay);
+            Assert.Greater(doors, 12);
+            Assert.Greater(ways, 40);
+            Assert.Greater(withBay, 6);
+            Assert.Greater(facingBay, 6);
+        }
+
+        /// <summary>
+        /// Runs an avenue with a lane down its middle and says how long cars stood in a lane of
+        /// the road waiting to turn across it, and how long in the middle; and checks that a car
+        /// in the middle is where it should be.
+        /// </summary>
+        private static void RunAvenue(int block, uint seed, bool middle, out double inLane, out double inMiddle, out int facing, out Simulation sim, bool wide = true, double rate = 3)
+        {
+            EditableMap map;
+            World world = Avenue(block, out map, wide);
+            sim = new Simulation(world, seed) { ArrivalsPerMinute = rate, HomeStay = 90, AwayStay = 60, UseRoutes = true, MiddleWaits = middle };
+            sim.Settle();
+            inLane = inMiddle = 0;
+            facing = 0;
+            var waited = new Dictionary<int, double>();
+            var was = new Dictionary<int, Vec>();
+            double jump = 0;
+            for (int i = 0; i < 30 * 900; i++)
+            {
+                sim.Step();
+                for (int k = 0; k < sim.Residents.Count; k++)
+                {
+                    double x, y;
+                    if (!Seen(sim.Residents[k], out x, out y))
+                    {
+                        was.Remove(k);
+                        continue;
+                    }
+                    Vec before;
+                    if (was.TryGetValue(k, out before)) jump = Math.Max(jump, Apart(before, x, y));
+                    was[k] = new Vec(x, y);
+                }
+                foreach (Car c in sim.Cars)
+                {
+                    if (c.Mid)
+                    {
+                        Assert.IsTrue(middle, "nobody is in the middle with it switched off");
+                        Lane lane = world.Lanes[c.Lane];
+                        Assert.IsTrue(lane.Middle);
+                        Assert.AreEqual(0, lane.Slot);
+                        // Once it has pulled over it is a lane's width to the left of the lane it left, and stays there.
+                        if (c.S > c.MidFrom + c.MidSlide) Assert.AreEqual(-NetworkBuilder.LaneW, c.Lat, 0.01);
+                        Assert.LessOrEqual(c.S, c.MidTo + 4.5, "it does not run on past where it turns off");
+                        if (c.MidOpp >= 0 && c.V < 0.3) facing++;
+                    }
+                    double had;
+                    waited.TryGetValue(c.Id, out had);
+                    waited[c.Id] = c.AcrossWait;
+                    if (c.AcrossWait <= had) continue;
+                    if (c.Mid || world.Lanes[c.Lane].Slot < 0) inMiddle += Simulation.Dt;
+                    else inLane += Simulation.Dt;
+                }
+            }
+            TestContext.WriteLine("ACC avenue of " + (wide ? "five" : "three") + " lanes, blocks of " + block + " squares, the middle " + (middle ? "used" : "not used") + ": turned in across " + sim.LeftTurnsIn + " (" + sim.LeftTurnsFromMiddle
+                + " from the middle), gave it up " + sim.LeftTurnsGivenUp + ", stood waiting in a lane " + inLane.ToString("0") + " s and in the middle " + inMiddle.ToString("0")
+                + " s, drives " + sim.ResidentTrips + " taking " + (sim.ResidentSeconds / Math.Max(sim.ResidentTrips, 1)).ToString("0") + " s, left the map " + sim.Left + ", crashes " + sim.Crashes
+                + ", furthest a car moved in one step " + jump.ToString("0.00") + " m");
+            Assert.AreEqual(0, sim.Crashes);
+            Assert.Less(jump, 1.6, "a car jumped from one place to another");
+        }
+
+        [Test]
+        public void OnALongBlockCarsWaitInTheLaneDownTheMiddleNotInTheirOwn()
+        {
+            double lane, mid, laneOff, midOff;
+            int facing;
+            Simulation on, off;
+            RunAvenue(16, 4, true, out lane, out mid, out facing, out on);
+            RunAvenue(16, 4, false, out laneOff, out midOff, out facing, out off);
+            Assert.Greater(on.LeftTurnsFromMiddle, on.LeftTurnsIn * 0.6, "most turns across the avenue are made from the middle");
+            Assert.Greater(mid, 30, "and the waiting is done there");
+            Assert.Less(lane, laneOff * 0.5, "not in a lane of the road, holding up whoever is behind");
+        }
+
+        [Test]
+        public void WithOneLaneEachWayTheMiddleKeepsTheRoadOpenBehindACarThatIsTurning()
+        {
+            // One lane each way: a car standing in its lane to turn holds up everybody behind it. Its lots have places in
+            // sight, so here the cars are also seen turning in from the middle (the check on cars jumping about covers that).
+            double lane, mid, laneOff, midOff;
+            int facing;
+            Simulation on, off;
+            RunAvenue(8, 4, true, out lane, out mid, out facing, out on, false, 1.5);
+            RunAvenue(8, 4, false, out laneOff, out midOff, out facing, out off, false, 1.5);
+            Assert.Greater(on.LeftTurnsFromMiddle, 8);
+            Assert.Greater(on.LeftTurnsFromMiddle, on.LeftTurnsIn * 0.3);
+            Assert.Less(lane, laneOff * 0.7);
+        }
+
+        [Test]
+        public void NobodyComesOutAcrossTheRoadThroughTheQueueInTheLeftTurnLane()
+        {
+            // A car coming out of a driveway across the road looked at the lanes on its own side and at the lane it was
+            // making for, and not at the left-turn lane between them: it drove through the queue for the light.
+            EditableMap map;
+            World world = Avenue(8, out map, false);
+            var sim = new Simulation(world, 2) { ArrivalsPerMinute = 0, HomeStay = 20, AwayStay = 20, UseRoutes = true };
+            sim.Settle();
+            int queued = 0, through = 0, beside = 0;
+            for (int i = 0; i < 30 * 240; i++)
+            {
+                // Every left-turn lane of the avenue is kept full, nose to tail, back to where it starts.
+                if (i % 150 == 0)
+                {
+                    foreach (Lane lane in world.Lanes)
+                    {
+                        if (lane.Kind != LaneKind.Road || lane.Slot >= 0 || !lane.Middle) continue;
+                        Car last = sim.Cars.Where(c => c.Lane == lane.Id).OrderBy(c => c.S).FirstOrDefault();
+                        for (double at = (last != null ? last.S : lane.Length - 3) - 6.5; at > 2.5; at -= 6.5)
+                        {
+                            // (Not on top of somebody who is already crossing there.)
+                            PathPose put = lane.Path.At(at);
+                            if (sim.Cars.Any(c => c.CrossLine != null && Apart(new Vec(c.X, c.Y), put.X, put.Y) < 12)) continue;
+                            sim.AddCar(lane.Id, at, 0, null, Turn.Left);
+                            queued++;
+                        }
+                    }
+                }
+                sim.Step();
+                foreach (Car c in sim.Cars)
+                {
+                    if (c.CrossLine == null || c.CrossFrom < 0) continue;
+                    Door door = sim.Doors[c.CrossFrom];
+                    if (door.Bay < 0) continue;
+                    Projection on = world.Lanes[door.Bay].Path.Project(c.X, c.Y);
+                    if (on.S <= 0 || on.S >= world.Lanes[door.Bay].Length) continue;
+                    beside++;
+                    // Where it crosses that lane, nobody is standing in it.
+                    if (on.D < 1.5 && sim.Cars.Any(q => q.Lane == door.Bay && Math.Abs(q.S - on.S) < q.Len / 2 + 0.8)) through++;
+                }
+            }
+            TestContext.WriteLine("ACC queue in the left-turn lane: cars put in it " + queued + ", came out across " + sim.LeftTurnsOut + ", steps a car was crossing beside that lane " + beside
+                + ", through somebody standing in it " + through + ", crashes " + sim.Crashes);
+            Assert.Greater(queued, 20);
+            Assert.Greater(sim.LeftTurnsOut, 5, "somebody came out across the road");
+            Assert.AreEqual(0, through, "a car drove through the queue");
+            Assert.AreEqual(0, sim.Crashes);
+        }
+
+        [Test]
+        public void OnAShortBlockACarMayWaitInTheLeftTurnLaneOfTheTrafficComingTheOtherWay()
+        {
+            // Blocks of 400 ft: all but a few meters of the middle is one left-turn lane or the other.
+            double lane, mid, laneOff, midOff;
+            int facing, none;
+            Simulation on, off;
+            RunAvenue(8, 4, true, out lane, out mid, out facing, out on);
+            RunAvenue(8, 4, false, out laneOff, out midOff, out none, out off);
+            Assert.Greater(on.LeftTurnsFromMiddle, on.LeftTurnsIn * 0.4);
+            Assert.Greater(facing, 30, "somebody stood in the left-turn lane that faces them");
+            Assert.Less(lane, laneOff * 0.75);
+        }
     }
 }
