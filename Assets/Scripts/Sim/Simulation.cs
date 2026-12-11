@@ -609,9 +609,7 @@ namespace Traffic.Sim
                         nextArrival[id] = Time + 0.5;
                         continue;
                     }
-                    double speed = lane.SpeedLimit * 0.9;
-                    // On a road that reaches a junction almost at once, come in slowly enough to stop for it.
-                    if (lane.Length < 45) speed = Math.Min(speed, Math.Sqrt(2 * 2.0 * Math.Max(lane.Length - length - 3, 1)));
+                    double speed = EntrySpeed(lane, length);
                     if (ahead != null || beyond != null)
                     {
                         // Come in no faster than can be stopped, gently, in the room there is.
@@ -642,6 +640,30 @@ namespace Traffic.Sim
                     nextArrival[id] = Time + Geo.Clamp(wait, 1.2, 120);
                 }
             }
+        }
+
+        /// <summary>The braking, m/s², a vehicle brought in at the edge of the map can stop with at a light that is not green: a little under what any driver will brake with for a yellow.</summary>
+        private const double EntryBraking = 1.7;
+
+        /// <summary>The speed a vehicle of a given length is brought in with at the edge of the map.</summary>
+        private double EntrySpeed(Lane lane, double length)
+        {
+            double speed = lane.SpeedLimit * 0.9;
+            // On a road that reaches a junction almost at once, come in slowly enough to stop for it.
+            if (lane.Length < 45) speed = Math.Min(speed, Math.Sqrt(2 * 2.0 * Math.Max(lane.Length - length - 3, 1)));
+            // And where there is a light a little way in that is yellow or red already, slowly enough to stop for that
+            // without braking hard. A vehicle that had really driven up to the light would have seen it turn and slowed.
+            // One that appears 46 m from the line at 36 mph, part of the way through the yellow, can only judge that it
+            // is too close to stop, and went through two seconds and more into the red (some thirty an hour at one such
+            // crossing), into the traffic setting off across it.
+            if (lane.Connectors != null)
+            {
+                Junction jn = Junctions[lane.Node];
+                bool light = jn.Mode == JunctionMode.Signal || jn.Mode == JunctionMode.ProtectedLeft;
+                if (light && jn.State(lane.Arm, Turn.Straight) != SignalLight.Green)
+                    speed = Math.Min(speed, Math.Sqrt(2 * EntryBraking * Math.Max(lane.Length - length - 0.5, 1)));
+            }
+            return speed;
         }
 
         /// <summary>Drop one special driver onto the road. Returns null when the track is full.</summary>
@@ -1517,6 +1539,7 @@ namespace Traffic.Sim
             // Facing a stop or yield sign, the whole way across has to be clear before setting off: the car waits at
             // the line, not out among the traffic going by, and looks far enough up the road to judge fast traffic.
             bool bySigns = Junctions[conn.Node].Mode == JunctionMode.Signs;
+            bool atLight = Junctions[conn.Node].Mode == JunctionMode.Signal || Junctions[conn.Node].Mode == JunctionMode.ProtectedLeft;
             bool atSign = outside && Junctions[conn.Node].SignAt(conn.FromArm) != Sign.None;
             // The same for somebody going through a red light who is not forcing a way: they wait for their gap at the line.
             // (They used to creep in and stop a meter short of each stretch of the crossing in turn, so they sat in the
@@ -1634,8 +1657,20 @@ namespace Traffic.Sim
                         // Whoever has the right of way, nobody who is standing or creeping pulls out in front of a car that
                         // is too close to stop. (A left turn waiting in the middle is clearing the box the moment its light
                         // goes yellow, and used to set off across a car that was going through on that yellow.)
+                        // Nor does one who is clearing the box and still rolling, if there is room to stop short of where the
+                        // two ways meet. A left turn easing over its line toward the place it will wait is often doing a
+                        // little over 3 m/s when the light turns, with a few meters in hand: it went, across a car a length
+                        // from its line at 40 mph. (The rare broadside at a light: twice in sixty hours of a town.)
                         double toZone = cz.FoeIn - fFront;
-                        bool cannotStop = car.V < 3 && foe.V > 4 && toZone > 0 && toZone < foe.V * 0.6 + foe.V * foe.V / (2 * 4.5);
+                        bool canHold = car.V < 3 || (atLight && myRank >= 4 && car.V * car.V / (2 * HoldBraking * car.Vehicle.Brake) < dIn - 1.0);
+                        bool cannotStop = canHold && foe.V > 4 && toZone > 0 && toZone < foe.V * 0.6 + foe.V * foe.V / (2 * 4.5);
+                        // And seen from the other car: one too close to stop does not brake for somebody clearing the box who
+                        // is going to hold back for it (the test above, as that driver makes it). Both used to give way: the
+                        // car coming braked as hard as it could for a left turn that then did not move.
+                        bool foeHolds = atLight && fr >= 4 && fr > myRank
+                            && (foe.V < 3 || foe.V * foe.V / (2 * HoldBraking * foe.Vehicle.Brake) < toZone - 1.0)
+                            && car.V > 4 && dIn > 0 && dIn < car.V * 0.6 + car.V * car.V / (2 * 4.5);
+                        if (foeHolds) return;
                         if (fr > myRank || cannotStop || (fr == myRank && (fIn < tIn || (fIn == tIn && foe.Id < car.Id))))
                         {
                             wait = true;
@@ -1796,6 +1831,9 @@ namespace Traffic.Sim
             }
             return ok && ExitHasSpace(car, conn);
         }
+
+        /// <summary>The braking, m/s², with which a car already in an intersection can be asked to hold back for one that cannot stop.</summary>
+        private const double HoldBraking = 4.5;
 
         /// <summary>The speed a driver slows to for a yield sign, meters per second (about 15 mph).</summary>
         private const double YieldSpeed = 7;

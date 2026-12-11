@@ -1610,8 +1610,7 @@ namespace Traffic.Sim
                 if (c.Lane == lane.Id && (ahead == null || c.S < ahead.S)) ahead = c;
             }
             if (Cars.Count >= MaxCars || (ahead != null && ahead.S - ahead.Len / 2 < length + 8)) return;
-            double speed = lane.SpeedLimit * 0.9;
-            if (lane.Length < 45) speed = Math.Min(speed, Math.Sqrt(2 * 2.0 * Math.Max(lane.Length - length - 3, 1)));
+            double speed = EntrySpeed(lane, length);
             if (ahead != null) speed = Math.Min(speed, ahead.V * 0.8 + Math.Sqrt(2 * 1.5 * Math.Max(ahead.S - ahead.Len / 2 - length - 7, 0)));
             Car car = AddCar(lane.Id, length / 2 + 0.5, speed, r.Driver, null, VehicleKind.Car, r.Id);
             car.Resident = index;
