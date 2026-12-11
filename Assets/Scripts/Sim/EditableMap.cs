@@ -3369,6 +3369,12 @@ namespace Traffic.Sim
                 fwd = Narrowed(fwd, run.To, last, length);
                 if (back != null) back = Narrowed(back, run.From, first, length);
                 if (type.OneWay) fwd = Widened(fwd, run.From, first, length);
+                else
+                {
+                    // A two-way road gains its lanes where the other side of it loses them.
+                    fwd = WidenedToMatch(fwd, run.From, first, length);
+                    back = WidenedToMatch(back, run.To, last, length);
+                }
                 // Where roads were built on from lanes, each lane is told the lane it carries on as, and the road lies beside the point, where its lanes are.
                 Vec offFrom = default(Vec), offTo = default(Vec);
                 fwd = AtSplit(fwd, splitTo, last, true, length, runs, ref offTo);
@@ -3471,6 +3477,33 @@ namespace Traffic.Sim
             int fed = before.Type.Forward, spare = leaving.Type.Forward - fed;
             if (spare <= 0) return tracks;
             double from = Math.Min(14 / Math.Max(length, 1), 0.3);
+            var result = (TrackSpec[])tracks.Clone();
+            for (int i = 0; i < result.Length; i++)
+            {
+                if (result[i].Slot >= fed && result[i].From <= 0 && result[i].To > from + 0.2) result[i].From = from;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Where a two-way road carries on from a narrower two-way road, the lanes the narrower
+        /// road does not lead into start as far along as the lanes going the other way end
+        /// (Narrowed): the road is the narrower road's width for that stretch on both sides,
+        /// and becomes its own width at one place. They used to start at the corner itself, so
+        /// one side of the road changed width 70 m from the corner and the other at it; the
+        /// player sent a picture of that and asked "why is it doing this?? the weird different
+        /// merges for each lane".
+        /// </summary>
+        private TrackSpec[] WidenedToMatch(TrackSpec[] tracks, int node, EditSegment leaving, double length)
+        {
+            List<EditSegment> here = RoadsAt(node);
+            if (here.Count != 2 || JoinAt(node) != null || SplitAt(node) != null) return tracks;
+            EditSegment before = here[0] == leaving ? here[1] : here[0];
+            if (before.Type.OneWay) return tracks;
+            // The lanes of the other road that arrive here, and so lead into this one's.
+            int fed = before.B == node ? before.Type.Forward : before.Type.Backward;
+            if (fed < 1) return tracks;
+            double from = Math.Min(70 / Math.Max(length, 1), 0.45);
             var result = (TrackSpec[])tracks.Clone();
             for (int i = 0; i < result.Length; i++)
             {

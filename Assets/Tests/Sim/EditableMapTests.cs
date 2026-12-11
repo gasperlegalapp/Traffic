@@ -254,6 +254,44 @@ namespace Traffic.Tests
             return RoadType.ById(id);
         }
 
+        [TestCase("a4", 0)]
+        [TestCase("a4p", 0)]
+        [TestCase("a4", 90)]
+        public void ATwoWayRoadChangesWidthAtOnePlaceOnBothSides(string wide, int turn)
+        {
+            // A street that carries on as an avenue, straight on or round a corner. Toward the street the avenue's outer lane
+            // ended 70 m short of it, and away from it the outer lane began at the corner: the player sent a picture of it
+            // and asked "why is it doing this?? the weird different merges for each lane".
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(turn == 0 ? P(-300, 0) : P(0, -300), P(0, 0), T("s2"), true));
+            Assert.IsNull(map.TryAdd(P(0, 0), P(400, 0), T(wide), true));
+            World world = map.ToWorld();
+            double ends = double.NaN, starts = double.NaN, innerEnds = double.NaN, innerStarts = double.NaN;
+            foreach (Lane lane in world.Lanes)
+            {
+                if (lane.Kind != LaneKind.Road || lane.SpeedLimit < 15) continue;
+                PathPose first = lane.Path.At(0), last = lane.Path.At(lane.Length);
+                bool toStreet = last.X < first.X;
+                if (lane.Slot == 1 && toStreet) ends = last.X;
+                if (lane.Slot == 1 && !toStreet) starts = first.X;
+                if (lane.Slot == 0 && toStreet) innerEnds = last.X;
+                if (lane.Slot == 0 && !toStreet) innerStarts = first.X;
+            }
+            TestContext.WriteLine("ACC width: the outer lane toward the street ends at " + ends.ToString("0.0") + " m, the outer lane away from it starts at " + starts.ToString("0.0")
+                + "; the inner lanes at " + innerEnds.ToString("0.0") + " and " + innerStarts.ToString("0.0"));
+            // The outer lanes end and begin at the same place, some 70 m out, and the inner lanes run right to the corner.
+            Assert.AreEqual(ends, starts, 3, "the two sides change width at different places");
+            Assert.Greater(starts, 55);
+            Assert.Less(starts, 85);
+            Assert.Less(innerEnds, 30);
+            Assert.Less(innerStarts, 30);
+            // And traffic runs through it.
+            var sim = new Simulation(world, 4) { ArrivalsPerMinute = 10 };
+            for (int i = 0; i < 30 * 240; i++) sim.Step();
+            Assert.AreEqual(0, sim.Crashes);
+            Assert.Greater(sim.Left, 40);
+        }
+
         [Test]
         public void EveryRoadTypeBuildsWithItsLanesCenteredOnTheLineDrawn()
         {
