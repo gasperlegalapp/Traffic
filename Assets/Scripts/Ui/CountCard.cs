@@ -8,7 +8,7 @@ namespace Traffic.Ui
 
     /// <summary>
     /// The card that sits beside a count point picked with the count tool. It sets what the
-    /// point asks: so many vehicles within so long, or nothing, when it only counts. Like the
+    /// point asks: so many vehicles before a clock runs out, or nothing, when it only counts. Like the
     /// toolbar it lays itself out and draws onto an ISurface, and has no Unity references.
     /// </summary>
     public sealed class CountCard
@@ -35,10 +35,38 @@ namespace Traffic.Ui
             return whole / 60 + ":" + (whole % 60).ToString("00");
         }
 
-        /// <summary>What a count point asks, in a few words: "30 within 3:00", or "Counts" where it asks nothing.</summary>
+        /// <summary>What a count point asks, in a few words: "30 in 3:00", or "Counts" where it asks nothing.</summary>
         public static string Asked(int goal, double seconds)
         {
-            return goal > 0 ? goal + " within " + Clock(seconds) : "Counts";
+            return goal > 0 ? goal + " in " + Clock(seconds) : "Counts";
+        }
+
+        /// <summary>
+        /// What stands over a count point: its name, and what it asks (with no tally: while
+        /// building) or how it is doing with the traffic running, at so many seconds since the
+        /// traffic started. State is 0, or 1 where the goal has been met and 2 where the clock
+        /// ran out on it.
+        /// </summary>
+        public static string Reading(CountGate gate, Tally tally, double time, out int state)
+        {
+            CountSpot spot = gate.Spot;
+            state = 0;
+            string text = spot.Name.Length > 0 ? spot.Name + ":  " : "";
+            if (!gate.OnRoad) return text + (spot.Goal > 0 ? Asked(spot.Goal, spot.Seconds) + ". No road here yet." : "No road here yet.");
+            if (tally == null) return text + Asked(spot.Goal, spot.Seconds);
+            if (spot.Goal == 0) return text + tally.Count + "   (" + tally.Lately + " a minute)";
+            if (tally.Met)
+            {
+                state = 1;
+                return text + "Met: " + spot.Goal + " with " + Clock(spot.Seconds - tally.MetAt) + " to spare   (" + tally.Count + " in all)";
+            }
+            if (tally.Lost)
+            {
+                state = 2;
+                return text + "Time ran out: " + tally.LostWith + " of " + spot.Goal + "   (" + tally.Count + " in all)";
+            }
+            // The seconds left are rounded up, so that the clock reads 0:00 only when it has run out.
+            return text + tally.Count + " of " + spot.Goal + "   " + Clock(Math.Ceiling(tally.Left(time))) + " left";
         }
 
         /// <summary>Place the card by the count point on the screen: above it, or below if there is no room.</summary>
@@ -81,15 +109,15 @@ namespace Traffic.Ui
             s.Text(Name.Length > 0 ? Name.ToUpperInvariant() : "COUNT POINT", x + 12, y + 9, Wide - 24, 14, 10, true, 0, Dock.Dim);
             if (Locked)
             {
-                s.Text(Asks ? Goal + " vehicles within " + Clock(Seconds) : "Counts the vehicles that pass", x + 12, y + 28, Wide - 24, 26, 16, true, 0, Dock.Light);
+                s.Text(Asks ? Goal + " vehicles in " + Clock(Seconds) : "Counts the vehicles that pass", x + 12, y + 28, Wide - 24, 26, 16, true, 0, Dock.Light);
                 s.Text("It came with the puzzle. Run a road through it.", x + 12, y + 58, Wide - 24, 30, 11, false, 3, Dock.Dim);
                 return;
             }
             Row(s, GoalTop, Asks ? Goal + " vehicles" : "No goal", Asks, over == CountAct.Fewer, over == CountAct.More);
-            if (Asks) Row(s, TimeTop, "within " + Clock(Seconds), true, over == CountAct.Sooner, over == CountAct.Longer);
+            if (Asks) Row(s, TimeTop, "in " + Clock(Seconds), true, over == CountAct.Sooner, over == CountAct.Longer);
             string tip = over == CountAct.Remove ? "Take this count point away."
-                : Asks ? "Met once " + Goal + " vehicles have gone by within any " + Clock(Seconds) + ", either way, in any lane."
-                : "It counts every vehicle that passes. Press plus to ask for so many within so long.";
+                : Asks ? "The clock starts with the traffic. Lost if fewer than " + Goal + " have gone by when it runs out."
+                : "It counts every vehicle that passes. Press plus to ask for so many before a clock runs out.";
             s.Text(tip, x + 12, RemoveTop - 40, Wide - 24, 32, 11, false, 3, Dock.Dim);
             s.Fill(x + 10, RemoveTop, Wide - 20, ButtonH, 11, over == CountAct.Remove ? Dock.Hover : Dock.Lift);
             s.Text("Remove", x + 10, RemoveTop, Wide - 20, ButtonH, 13, true, 1, Dock.Light);

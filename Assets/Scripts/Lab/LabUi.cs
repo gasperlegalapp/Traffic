@@ -274,6 +274,7 @@ namespace Traffic.Lab
             if (e.type == EventType.Repaint) DrawPlaceNames(scale);
             if (e.type == EventType.Repaint) DrawCounts(scale);
             if (level != null && stars > 0 && !resultShown) DrawResult(w, h);
+            else if (level != null && outOfTime && !building) DrawOutOfTime(w, h);
 
             // On the ground while a road is being drawn: a few words at each place it will make an intersection.
             if (building && e.type == EventType.Repaint)
@@ -558,9 +559,10 @@ namespace Traffic.Lab
         }
 
         /// <summary>
-        /// Over each count point, what it asks or what it has counted: while building, the goal
-        /// ("30 within 3:00", or "Counts"); with the traffic running, how many have gone by, and
-        /// against a goal how many within the time it gives, in green once that is met.
+        /// Over each count point, what it asks or how it is doing (CountCard.Reading): while
+        /// building, the goal ("30 in 3:00", or "Counts"); with the traffic running, how many
+        /// have gone by and the time left on its clock, green once the goal is met and red
+        /// if the clock ran out first.
         /// </summary>
         private void DrawCounts(float scale)
         {
@@ -568,23 +570,41 @@ namespace Traffic.Lab
             for (int i = 0; i < world.Counts.Count; i++)
             {
                 CountGate gate = world.Counts[i];
-                CountSpot spot = gate.Spot;
                 Vector3 p = cam.WorldToScreenPoint(MeshKit.ToWorld(gate.At.X, gate.At.Y, (float)gate.Height + 2.2f));
                 if (p.z <= 0) continue;
                 Tally tally = !building && Sim != null && i < Sim.Tallies.Count ? Sim.Tallies[i] : null;
-                string text = spot.Name.Length > 0 ? spot.Name + ":  " : "";
-                bool met = tally != null && tally.Met;
-                if (!gate.OnRoad) text += spot.Goal > 0 ? CountCard.Asked(spot.Goal, spot.Seconds) + ". No road here yet." : "No road here yet.";
-                else if (tally == null) text += CountCard.Asked(spot.Goal, spot.Seconds);
-                else if (spot.Goal == 0) text += tally.Count + "   (" + tally.Lately + " a minute)";
-                else if (met) text += "Met: " + spot.Goal + " within " + CountCard.Clock(spot.Seconds) + "   (" + tally.Count + " in all)";
-                else text += tally.Lately + " of " + spot.Goal + " within " + CountCard.Clock(spot.Seconds) + "   (" + tally.Count + " in all)";
+                int state;
+                string text = CountCard.Reading(gate, tally, Sim != null ? Sim.Time : 0, out state);
                 Vector2 size = label.CalcSize(new GUIContent(text));
                 var r = new Rect(p.x / scale - size.x / 2 - 10, (Screen.height - p.y) / scale - 30, size.x + 20, 26);
-                surface.Fill(r.x, r.y, r.width, r.height, 8, met ? 0xF02E9E4Fu : 0xEB141A1Eu);
+                surface.Fill(r.x, r.y, r.width, r.height, 8, state == 1 ? 0xF02E9E4Fu : state == 2 ? 0xF0C8372Du : 0xEB141A1Eu);
                 surface.Stroke(r.x, r.y, r.width, r.height, 8, 1.5, 0xCCFFFFFFu);
                 GUI.Label(new Rect(r.x + 10, r.y + 3, size.x + 4, 20), text, label);
             }
+        }
+
+        /// <summary>The card that says the clock ran out on a level's count point: this run of the traffic cannot solve it.</summary>
+        private void DrawOutOfTime(float w, float h)
+        {
+            var r = new Rect(w / 2 - 190, h / 2 - 110, 380, 196);
+            Card(r, 20);
+            GUILayout.BeginArea(new Rect(r.x + 24, r.y + 18, r.width - 48, r.height - 30));
+            GUILayout.Label("Out of time", big);
+            GUILayout.Space(6);
+            foreach (Tally tally in Sim.Tallies)
+            {
+                if (!tally.Lost) continue;
+                CountSpot spot = tally.Gate.Spot;
+                GUILayout.Label((spot.Name.Length > 0 ? spot.Name : "The count point") + " wanted " + spot.Goal + " vehicles in " + CountCard.Clock(spot.Seconds) + " and saw " + tally.LostWith + ".", label);
+            }
+            GUILayout.Label("The clock starts again with the traffic.", hint);
+            GUILayout.FlexibleSpace();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Try again", buttonOn)) later = () => SetBuilding(false);
+            if (GUILayout.Button("Change the roads", button)) later = () => SetBuilding(true);
+            if (GUILayout.Button("Keep watching", button)) later = () => outOfTime = false;
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         /// <summary>The card that says a level is complete, and how well.</summary>
@@ -800,9 +820,10 @@ namespace Traffic.Lab
                     CountSpot spot = world.Counts[i].Spot;
                     if (!spot.Locked || spot.Goal == 0) continue;
                     Tally tally = !building && i < Sim.Tallies.Count ? Sim.Tallies[i] : null;
-                    string asked = spot.Name + ": " + spot.Goal + " vehicles past it within " + CountCard.Clock(spot.Seconds) + ".";
+                    string asked = spot.Name + ": " + spot.Goal + " vehicles past it in the first " + CountCard.Clock(spot.Seconds) + ".";
                     GUILayout.Label(!world.Counts[i].OnRoad ? asked + " No road runs through it yet."
-                        : tally == null ? asked : tally.Met ? asked + " Met." : asked + " " + tally.Lately + " so far.", label);
+                        : tally == null ? asked : tally.Met ? asked + " Met." : tally.Lost ? asked + " Time ran out with " + tally.LostWith + "."
+                        : asked + " " + tally.Count + " so far, " + CountCard.Clock(System.Math.Ceiling(tally.Left(Sim.Time))) + " left.", label);
                 }
             }
             if (building)

@@ -10,15 +10,17 @@ namespace Traffic.Sim
     /// count the number of cars that pass certain points, so in a puzzle game, there are
     /// requirements of certain cars pass certain points within a given amount of time". It is a
     /// point on the map; where a road runs through it, everything on that road is counted as
-    /// it crosses, in every lane and both ways. With a goal it asks for so many vehicles within
-    /// so long: met once that many have gone by in any stretch of that length.
+    /// it crosses, in every lane and both ways. With a goal it asks for so many vehicles
+    /// before a clock runs out, and the clock starts with the traffic: met if they have gone
+    /// by in time, lost if they have not. (It was first "within any stretch of that length",
+    /// which could never be lost; the player asked for "a countdown that can be lost".)
     /// </summary>
     public sealed class CountSpot
     {
         public Vec At;
         /// <summary>The vehicles asked for; 0 where it only counts.</summary>
         public int Goal;
-        /// <summary>The time they have to pass within, seconds.</summary>
+        /// <summary>The time they have to pass in, seconds from when the traffic starts.</summary>
         public double Seconds = 180;
         /// <summary>It came with a level: the player cannot move it, change what it asks or take it away.</summary>
         public bool Locked;
@@ -48,18 +50,23 @@ namespace Traffic.Sim
         public CountGate Gate;
         /// <summary>Vehicles past the point since the traffic started.</summary>
         public int Count;
-        /// <summary>Of them, those within the last Window seconds.</summary>
+        /// <summary>Of them, those within the last minute.</summary>
         public int Lately;
-        /// <summary>The most there have been within any Window seconds.</summary>
-        public int Best;
-        /// <summary>When the goal was first met, in the simulation's seconds; -1 until it is.</summary>
+        /// <summary>When the goal was met, in seconds since the traffic started; -1 if it has not been.</summary>
         public double MetAt = -1;
+        /// <summary>When the clock ran out on the goal; -1 if it has not. And how many had gone by then.</summary>
+        public double LostAt = -1;
+        public int LostWith;
         internal readonly Queue<double> Times = new Queue<double>();
 
         public int Goal => Gate.Spot.Goal;
-        /// <summary>The stretch of time counted over: the goal's, or a minute where there is no goal.</summary>
-        public double Window => Gate.Spot.Goal > 0 ? Gate.Spot.Seconds : 60;
         public bool Met => MetAt >= 0;
+        public bool Lost => LostAt >= 0;
+        /// <summary>The seconds left on the clock at a given time since the traffic started (none once it has run out).</summary>
+        public double Left(double time)
+        {
+            return Math.Max(0, Gate.Spot.Seconds - time);
+        }
     }
 
     public sealed partial class EditableMap
@@ -239,7 +246,7 @@ namespace Traffic.Sim
     {
         /// <summary>What each of the world's count points has counted, in their order.</summary>
         public readonly List<Tally> Tallies = new List<Tally>();
-        /// <summary>Called when a count point's goal is first met.</summary>
+        /// <summary>Called when a count point's goal is met.</summary>
         public Action<Tally> OnCountMet;
 
         private struct GateAt
@@ -251,7 +258,10 @@ namespace Traffic.Sim
         /// <summary>For each lane with a count point across it, where along the lane each is. Null where there are no count points at all.</summary>
         private List<GateAt>[] gateLanes;
 
-        /// <summary>How many count points ask for something, and how many of those have had it.</summary>
+        /// <summary>Called when the clock runs out on a count point's goal.</summary>
+        public Action<Tally> OnCountLost;
+
+        /// <summary>How many count points ask for something, how many of those have had it, and how many have run out of time.</summary>
         public int CountGoals
         {
             get
@@ -268,6 +278,16 @@ namespace Traffic.Sim
             {
                 int n = 0;
                 foreach (Tally t in Tallies) if (t.Goal > 0 && t.Met) n++;
+                return n;
+            }
+        }
+
+        public int CountGoalsLost
+        {
+            get
+            {
+                int n = 0;
+                foreach (Tally t in Tallies) if (t.Goal > 0 && t.Lost) n++;
                 return n;
             }
         }
@@ -322,18 +342,29 @@ namespace Traffic.Sim
             t.Times.Enqueue(Time);
         }
 
-        /// <summary>Bring each count up to date: who has gone by lately, the most there have been, and whether that is what was asked for.</summary>
+        /// <summary>
+        /// Bring each count up to date: who has gone by in the last minute, and for a point with
+        /// a goal whether it has been met, or the clock has run out on it. Either is settled
+        /// once and stays: a goal met is not lost later, and one lost is not met by the
+        /// vehicles that come after.
+        /// </summary>
         private void SettleCounts()
         {
             foreach (Tally t in Tallies)
             {
-                while (t.Times.Count > 0 && t.Times.Peek() <= Time - t.Window) t.Times.Dequeue();
+                while (t.Times.Count > 0 && t.Times.Peek() <= Time - 60) t.Times.Dequeue();
                 t.Lately = t.Times.Count;
-                if (t.Lately > t.Best) t.Best = t.Lately;
-                if (t.Goal > 0 && !t.Met && t.Lately >= t.Goal)
+                if (t.Goal == 0 || t.Met || t.Lost) continue;
+                if (t.Count >= t.Goal)
                 {
                     t.MetAt = Time;
                     if (OnCountMet != null) OnCountMet(t);
+                }
+                else if (Time >= t.Gate.Spot.Seconds)
+                {
+                    t.LostAt = Time;
+                    t.LostWith = t.Count;
+                    if (OnCountLost != null) OnCountLost(t);
                 }
             }
         }

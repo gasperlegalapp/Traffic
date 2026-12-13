@@ -25,9 +25,9 @@ Six so far. Each starts with roads coming in at the edges of an empty square, tr
 - **On and Off:** get traffic between a highway and a side road with an exit and a merge.
 - **Over or Through:** join two roads across a busy avenue without stopping it.
 - **The River:** a river down the middle and everyone wants to cross. A road drawn across water becomes a bridge, at twice the price.
-- **Past the Market:** two streets a straight road would join, and a market off to one side that wants 30 vehicles past its count point within three minutes. The road has to go by way of it.
+- **Past the Market:** two streets a straight road would join, and a market off to one side that wants 25 vehicles past its count point in the first four minutes. The road has to go by way of it.
 
-A **count point** counts the vehicles that pass a spot on a road, both ways and in every lane. The Count tool (key C) puts one on any road of your own map: its number stands over it while the traffic runs, and its card can give it a goal, so many vehicles within so long, which turns green once that many have gone by within any stretch of that length.
+A **count point** counts the vehicles that pass a spot on a road, both ways and in every lane. The Count tool (key C) puts one on any road of your own map: its number stands over it while the traffic runs, and its card can give it a goal, so many vehicles before a clock runs out. The clock starts when you press Drive and counts down over the point: green if the vehicles get by in time, red if the clock runs out first. In a puzzle, running out of time ends the attempt, and a card offers to run the traffic again.
 
 ## Driver Lab
 

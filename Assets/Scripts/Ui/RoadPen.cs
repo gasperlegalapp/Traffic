@@ -585,7 +585,7 @@ namespace Traffic.Ui
             {
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue.";
-                if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles within so long. Click a road for another count point.")
+                if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles before the clock runs out. Click a road for another count point.")
                     : "Click a road to count the vehicles that pass that point. Click a count point to pick it.";
                 if (tool == Bulldoze) return "Click a road to remove it.";
                 if (tool == Replace) return "Click a road to change it to the kind chosen.";

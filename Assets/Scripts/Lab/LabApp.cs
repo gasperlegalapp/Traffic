@@ -131,8 +131,18 @@ namespace Traffic.Lab
                 // (Not while building: the few cars that drive about then are not the traffic.)
                 if (building) return;
                 CountSpot spot = tally.Gate.Spot;
-                Toast((spot.Name.Length > 0 ? spot.Name : "Count point") + ": " + spot.Goal + " vehicles within " + CountCard.Clock(spot.Seconds) + ". Met.");
+                Toast((spot.Name.Length > 0 ? spot.Name : "Count point") + ": " + spot.Goal + " vehicles, with " + CountCard.Clock(spot.Seconds - tally.MetAt) + " to spare. Met.");
                 if (sound != null) sound.Ui("pop");
+            };
+            // And one whose clock has run out. In a puzzle that ends the attempt: a card offers to run the traffic again.
+            outOfTime = false;
+            Sim.OnCountLost = tally =>
+            {
+                if (building) return;
+                CountSpot spot = tally.Gate.Spot;
+                Toast((spot.Name.Length > 0 ? spot.Name : "Count point") + ": time ran out with " + tally.LostWith + " of " + spot.Goal + ".");
+                if (sound != null) sound.Ui("no");
+                if (level != null) outOfTime = true;
             };
             Sim.Noisy = true;
             roads = new RoadView(world, transform);
@@ -147,6 +157,8 @@ namespace Traffic.Lab
 
         /// <summary>The count points drawn on the ground.</summary>
         private CountView countView;
+        /// <summary>The clock has run out on one of a puzzle's count points, and the card that says so is up.</summary>
+        private bool outOfTime;
 
         /// <summary>The traffic map laid over the roads, and whether it is shown.</summary>
         private HeatView heat;

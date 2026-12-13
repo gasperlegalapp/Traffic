@@ -144,7 +144,7 @@ internal static class Program
         // Each row is one state of the toolbar, with the pointer resting on something.
         var states = new (string Name, Action<Dock> Set, DockKind Point, int Index)[]
         {
-            ("The count tool, and its card: only counting, asking for 30 within 3:00, and one that came with a puzzle", d => { d.Building = true; d.Tool = 7; d.CanUndo = true; d.Hint = "Click a road to count the vehicles that pass that point. Click a count point to pick it."; }, DockKind.None, 0),
+            ("The count tool, and its card: only counting, asking for 30 before a clock of 3:00 runs out, and one that came with a puzzle", d => { d.Building = true; d.Tool = 7; d.CanUndo = true; d.Hint = "Click a road to count the vehicles that pass that point. Click a count point to pick it."; }, DockKind.None, 0),
             ("Driving with the traffic map on, pointing at its switch", d => { d.Rate = 0; d.Heat = true; }, DockKind.Heat, 0),
             ("Building with the traffic map on", d => { d.Building = true; d.Road = 1; d.Heat = true; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.None, 0),
             ("Building, pointing at the wide avenue", d => { d.Building = true; d.Road = 0; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.Road, 3),
@@ -198,7 +198,7 @@ internal static class Program
         // The count tool's card: a point that only counts, one that asks for something, and one that came with a puzzle.
         for (int i = 0; i < 3; i++)
         {
-            var card = new CountCard { Goal = i == 0 ? 0 : 30, Seconds = 180, Locked = i == 2, Name = i == 2 ? "Market" : "" };
+            var card = new CountCard { Goal = i == 0 ? 0 : i == 2 ? 25 : 30, Seconds = i == 2 ? 240 : 180, Locked = i == 2, Name = i == 2 ? "Market" : "" };
             s.OffsetY = 0;
             card.Layout(190 + i * 450, 272, w, h);
             card.Draw(s, i == 1 ? 190 + 450 + 100 : -1, i == 1 ? 272 - 34 - 150 : -1);

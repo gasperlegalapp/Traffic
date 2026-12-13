@@ -97,6 +97,12 @@ namespace Traffic.Sim
             return slowdown <= ThreeStars ? 3 : slowdown <= TwoStars ? 2 : 1;
         }
 
+        /// <summary>The clock has run out on one of the level's count points: this run of the traffic cannot solve it.</summary>
+        public bool Lost(Simulation sim)
+        {
+            return sim.CountGoalsLost > 0;
+        }
+
         // ---------------------------------------------------------------- laying out a level
 
         private static readonly int[] Colors = { 0x2f9e8f, 0xc2476b, 0x7a5bc7, 0xc98a2b, 0x3f8ed0, 0x5a9e3f };
@@ -118,8 +124,8 @@ namespace Traffic.Sim
         }
 
         /// <summary>
-        /// A place the level wants traffic past: so many vehicles within so many seconds. It
-        /// need not be on a road: the player may have to run one through it.
+        /// A place the level wants traffic past: so many vehicles in so many seconds from when
+        /// the traffic starts. It need not be on a road: the player may have to run one through it.
         /// </summary>
         public static void Count(EditableMap map, string name, double x, double y, int goal, double seconds)
         {
@@ -208,11 +214,11 @@ namespace Traffic.Sim
                 Level.End(map, "West St", -260, 0, "s2");
                 Level.End(map, "East St", 260, 0, "s2");
                 // Off the straight line between them, and on nothing: the road has to be brought to it.
-                Level.Count(map, "Market", 0, 120, 30, 180);
+                Level.Count(map, "Market", 0, 120, 25, 240);
             })
             {
                 Name = "Past the Market",
-                Blurb = "West Street and East Street face each other across the field, and a straight road would join them. But the market wants the traffic to come by: 30 vehicles past its count point within three minutes. Run the road through the point.",
+                Blurb = "West Street and East Street face each other across the field, and a straight road would join them. But the market wants the traffic to come by: 25 vehicles past its count point in the first four minutes. Run the road through the point, and press Drive: the clock starts with the traffic.",
                 Budget = 1400, TripsToFinish = 40,
             }.Between("West St", "East St"),
         };
