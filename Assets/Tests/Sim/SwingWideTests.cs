@@ -1,0 +1,123 @@
+using System;
+using NUnit.Framework;
+using Traffic.Sim;
+
+namespace Traffic.Tests
+{
+    /// <summary>
+    /// A long vehicle swings wide on a left turn. It lies along the line from its tail to its
+    /// nose, which with both ends on its path put all of the difference into its middle
+    /// cutting the inside of the turn, where the traffic coming the other way stands waiting.
+    /// The player asked for long vehicles to swing wide: on a left turn the whole vehicle is
+    /// now moved part of the way back out, its nose outside its path. Not on a right turn,
+    /// where the outside is the lane coming the other way on the street being turned into.
+    /// </summary>
+    public class SwingWideTests
+    {
+        private struct Seen
+        {
+            /// <summary>How far the vehicle's middle was from its path at the most, and how far its nose was then.</summary>
+            public double Middle, Nose;
+            /// <summary>Whether the nose was then on the right of its path: the outside of a turn to the left.</summary>
+            public bool NoseRight;
+            /// <summary>The furthest apart the back of the tractor and the front of its trailer ever were.</summary>
+            public double Apart;
+            public double OnTheStraight;
+        }
+
+        /// <summary>How far a point is from a lane's line, and on which side of it.</summary>
+        private static double Off(Lane lane, double x, double y, ref bool right)
+        {
+            double best = double.MaxValue;
+            for (double s = 0; s <= lane.Length; s += 0.02)
+            {
+                PathPose p = lane.Path.At(s);
+                double d = Math.Sqrt((x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y));
+                if (d >= best) continue;
+                best = d;
+                right = Math.Cos(p.H) * (y - p.Y) - Math.Sin(p.H) * (x - p.X) < 0;
+            }
+            return best;
+        }
+
+        /// <summary>One vehicle alone through a crossing of two streets with stop signs all round, turning one way.</summary>
+        private static Seen Drive(VehicleKind kind, Turn turn)
+        {
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(new Vec(-200, 0), new Vec(200, 0), RoadType.ById("s2"), true));
+            Assert.IsNull(map.TryAdd(new Vec(0, -200), new Vec(0, 200), RoadType.ById("s2"), true));
+            World world = map.ToWorld();
+            var sim = new Simulation(world, 3) { ArrivalsPerMinute = 0 };
+            Lane from = null;
+            foreach (Lane l in world.Lanes)
+                if (l.Kind == LaneKind.Road && l.Connectors != null && l.ConnectorFor(turn) >= 0 && (from == null || l.Path.At(0).X < from.Path.At(0).X)) from = l;
+            Assert.IsNotNull(from);
+            Car car = sim.AddCar(from.Id, from.Length - 60, 8, DriverParams.Normal, turn, kind);
+            var seen = new Seen();
+            for (int step = 0; step < 30 * 60 && sim.Cars.Contains(car); step++)
+            {
+                sim.Step();
+                Lane lane = world.Lanes[car.Lane];
+                PathPose p = lane.Path.At(car.S);
+                double middle = Math.Sqrt((car.X - p.X) * (car.X - p.X) + (car.Y - p.Y) * (car.Y - p.Y));
+                if (car.Vehicle.Trailer > 0)
+                {
+                    double cab = (car.Len - car.Vehicle.Trailer) / 2, tow = car.Vehicle.Trailer / 2;
+                    double bx = car.CabX - Math.Cos(car.CabH) * cab, by = car.CabY - Math.Sin(car.CabH) * cab;
+                    double fx = car.TowX + Math.Cos(car.TowH) * tow, fy = car.TowY + Math.Sin(car.TowH) * tow;
+                    seen.Apart = Math.Max(seen.Apart, Math.Sqrt((bx - fx) * (bx - fx) + (by - fy) * (by - fy)));
+                }
+                if (lane.Kind == LaneKind.Road && car.S < lane.Length - 30 && lane.Id == from.Id) seen.OnTheStraight = Math.Max(seen.OnTheStraight, middle);
+                if (lane.Kind != LaneKind.Connector || middle <= seen.Middle) continue;
+                seen.Middle = middle;
+                double half = car.Len / 2;
+                double nx = car.X + Math.Cos(car.H) * half, ny = car.Y + Math.Sin(car.H) * half;
+                bool right = false, r = false;
+                double nose = Off(lane, nx, ny, ref right);
+                if (lane.Next >= 0)
+                {
+                    double beyond = Off(world.Lanes[lane.Next], nx, ny, ref r);
+                    if (beyond < nose) { nose = beyond; right = r; }
+                }
+                seen.Nose = nose;
+                seen.NoseRight = right;
+            }
+            return seen;
+        }
+
+        [TestCase(VehicleKind.SchoolBus)]
+        [TestCase(VehicleKind.BoxTruck)]
+        public void ALongVehicleSwingsWideOnALeftTurnAndNotOnARightTurn(VehicleKind kind)
+        {
+            Seen left = Drive(kind, Turn.Left);
+            Seen right = Drive(kind, Turn.Right);
+            TestContext.WriteLine("ACC swing wide, " + kind + ": on a left turn its middle is " + left.Middle.ToString("0.00") + " m inside its line and its nose " + left.Nose.ToString("0.00")
+                + " m outside; on a right turn " + right.Middle.ToString("0.00") + " m and " + right.Nose.ToString("0.00") + " m");
+            // On the road before the turn it is on its line.
+            Assert.Less(left.OnTheStraight, 0.005);
+            // On a left turn the nose is outside the line it is counted on, by two thirds of what the middle is inside
+            // (the vehicle is moved 0.4 of the way back out, which leaves the middle 0.6 of the way in).
+            Assert.Greater(left.Nose, 0.08, "the nose does not swing wide on a left turn");
+            Assert.IsTrue(left.NoseRight, "the nose swings to the inside of a left turn");
+            Assert.Greater(left.Nose, left.Middle * 0.5);
+            Assert.Less(left.Nose, left.Middle * 0.7);
+            // On a right turn the ends are on the line, and the middle cuts in toward the curb as it always did. (The
+            // nose is a few centimeters off even so: round a tight turn the line from tail to nose is shorter than the
+            // vehicle, which sticks out past each end of it.)
+            Assert.Less(right.Nose, 0.1, "the nose swings out on a right turn, toward the lane coming the other way");
+            Assert.Greater(right.Middle, 0.15);
+        }
+
+        [Test]
+        public void ASemiSwingsWideWithItsTractorAndTrailerStillJoined()
+        {
+            Seen left = Drive(VehicleKind.Semi, Turn.Left);
+            Seen right = Drive(VehicleKind.Semi, Turn.Right);
+            TestContext.WriteLine("ACC swing wide, semi: tractor and trailer at most " + left.Apart.ToString("0.00") + " m apart on a left turn and " + right.Apart.ToString("0.00") + " m on a right turn");
+            // Both are moved by the same amount, so they are no further apart than the tight right turn already had
+            // them (each lies along a line a little shorter than itself).
+            Assert.Less(left.Apart, 0.15);
+            Assert.Less(right.Apart, 0.25);
+        }
+    }
+}

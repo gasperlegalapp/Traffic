@@ -965,37 +965,83 @@ namespace Traffic.Sim
             double side = car.Lat + car.Wobble;
             if (car.Len > 6)
             {
-                // A long vehicle keeps both ends on its path: the body lies along the line
-                // from its tail to its nose, so it cuts the inside of a turn instead of
-                // swinging its ends into the next lane.
+                // A long vehicle lies along the line from its tail to its nose, so that its ends do not swing into
+                // the next lane as they would if it were set down on its middle. With both ends on the path its
+                // middle cuts the inside of a turn by all the difference, most of a meter for a bus on a left turn,
+                // and on a left turn the inside is where the traffic coming the other way stands waiting to turn.
+                // So on a left turn it swings wide, as its driver would: the whole of it is moved part of the way
+                // back out (SwingWide), its ends that far outside the path and its middle that much less inside.
+                // Not on a right turn: there the inside is the curb, and the outside is the lane coming the other
+                // way on the street it is turning into. (How far the path lies from the line between the ends is
+                // measured at the vehicle's middle, which finds the outside of the turn and how tight it is at once.)
                 double half = car.Len / 2;
-                RoutePoint ahead;
-                PathPose nose = Ahead(car, half, out ahead) ? ahead.Lane.Path.At(ahead.S) : Lanes[car.Lane].Path.At(car.S + half);
-                PathPose tail;
-                if (car.S >= half || car.PrevLane < 0) tail = Lanes[car.Lane].Path.At(car.S - half);
-                else tail = Lanes[car.PrevLane].Path.At(Lanes[car.PrevLane].Length + car.S - half);
+                PathPose nose = AlongRoute(car, half);
+                PathPose tail = AlongRoute(car, -half);
                 double h = Math.Atan2(nose.Y - tail.Y, nose.X - tail.X);
-                car.X = (nose.X + tail.X) / 2 + Math.Sin(h) * side;
-                car.Y = (nose.Y + tail.Y) / 2 - Math.Cos(h) * side;
-                car.H = h;
+                double wideX = p.X - (nose.X + tail.X) / 2, wideY = p.Y - (nose.Y + tail.Y) / 2;
+                Outward(h, ref wideX, ref wideY);
                 if (car.Vehicle.Trailer > 0)
                 {
-                    // With a trailer, the place where the two are joined keeps to the path as well:
-                    // the tractor lies from there to the nose and the trailer from the tail to there.
+                    // With a trailer, the place where the two are joined is on the path as well: the tractor lies
+                    // from there to the nose and the trailer from the tail to there. It is the trailer that cuts
+                    // in, so both are moved out by that share of what the trailer's middle is inside: the tractor swings
+                    // wide and takes the trailer with it.
                     double reach = half - (car.Len - car.Vehicle.Trailer);
-                    PathPose hitch = Ahead(car, reach, out ahead) ? ahead.Lane.Path.At(ahead.S) : Lanes[car.Lane].Path.At(car.S + reach);
-                    car.CabH = Math.Atan2(nose.Y - hitch.Y, nose.X - hitch.X);
-                    car.CabX = (nose.X + hitch.X) / 2 + Math.Sin(car.CabH) * side;
-                    car.CabY = (nose.Y + hitch.Y) / 2 - Math.Cos(car.CabH) * side;
+                    PathPose hitch = AlongRoute(car, reach);
+                    PathPose mid = AlongRoute(car, (reach - half) / 2);
                     car.TowH = Math.Atan2(hitch.Y - tail.Y, hitch.X - tail.X);
-                    car.TowX = (hitch.X + tail.X) / 2 + Math.Sin(car.TowH) * side;
-                    car.TowY = (hitch.Y + tail.Y) / 2 - Math.Cos(car.TowH) * side;
+                    wideX = mid.X - (hitch.X + tail.X) / 2;
+                    wideY = mid.Y - (hitch.Y + tail.Y) / 2;
+                    Outward(car.TowH, ref wideX, ref wideY);
+                    car.CabH = Math.Atan2(nose.Y - hitch.Y, nose.X - hitch.X);
+                    car.CabX = (nose.X + hitch.X) / 2 + wideX + Math.Sin(car.CabH) * side;
+                    car.CabY = (nose.Y + hitch.Y) / 2 + wideY - Math.Cos(car.CabH) * side;
+                    car.TowX = (hitch.X + tail.X) / 2 + wideX + Math.Sin(car.TowH) * side;
+                    car.TowY = (hitch.Y + tail.Y) / 2 + wideY - Math.Cos(car.TowH) * side;
                 }
+                car.X = (nose.X + tail.X) / 2 + wideX + Math.Sin(h) * side;
+                car.Y = (nose.Y + tail.Y) / 2 + wideY - Math.Cos(h) * side;
+                car.H = h;
                 return;
             }
             car.X = p.X + Math.Sin(p.H) * side;
             car.Y = p.Y - Math.Cos(p.H) * side;
             car.H = p.H;
+        }
+
+        /// <summary>
+        /// How much of the way back out to its path a long vehicle is moved in a turn to the left.
+        /// At a half its ends would be as far outside the path as its middle is inside; but two
+        /// long vehicles turning left from opposite sides lean toward each other by as much as
+        /// each swings, and at a half a semi and a bus passed with 0.2 m between them. At 0.4
+        /// that was 0.3 m, and nothing standing in an intersection was passed within 0.8 m.
+        /// </summary>
+        private const double SwingWide = 0.4;
+
+        /// <summary>
+        /// How far to move a long vehicle out from the line between its ends: given the whole
+        /// way from that line to its path, the share of it that it swings wide by, where the
+        /// path lies to its right (a turn to the left), and nothing where it lies to its left.
+        /// </summary>
+        private static void Outward(double heading, ref double x, ref double y)
+        {
+            bool toRight = Math.Cos(heading) * y - Math.Sin(heading) * x < 0;
+            double share = toRight ? SwingWide : 0;
+            x *= share;
+            y *= share;
+        }
+
+        /// <summary>The place on a car's way a given distance ahead of its middle, or behind it (as far back as the lane it has just left).</summary>
+        private PathPose AlongRoute(Car car, double offset)
+        {
+            Lane lane = Lanes[car.Lane];
+            if (offset >= 0)
+            {
+                RoutePoint ahead;
+                return Ahead(car, offset, out ahead) ? ahead.Lane.Path.At(ahead.S) : lane.Path.At(car.S + offset);
+            }
+            if (car.S + offset >= 0 || car.PrevLane < 0) return lane.Path.At(car.S + offset);
+            return Lanes[car.PrevLane].Path.At(Lanes[car.PrevLane].Length + car.S + offset);
         }
 
         // ---------------------------------------------------------------- routes
@@ -1886,11 +1932,11 @@ namespace Traffic.Sim
         }
 
         /// <summary>
-        /// How far the middle of a long vehicle lies inside the line it is counted on, on a way
-        /// through an intersection: it is posed along the line from its tail to its nose (see
-        /// VehicleSpec), which on a turn of radius r is a chord, and the middle of a chord of
-        /// length l is l squared over 8 r inside the curve. Nothing for a vehicle of 6 m or less,
-        /// which is posed on the line itself, or on a way straight through.
+        /// How far a long vehicle lies off the line it is counted on, on a way through an
+        /// intersection: it is posed along the line from its tail to its nose (UpdatePose),
+        /// which on a turn of radius r is a chord, and the middle of a chord of length l is l
+        /// squared over 8 r inside the curve. Nothing for a vehicle of 6 m or less, which is
+        /// posed on the line itself, or on a way straight through.
         /// </summary>
         private double Swing(Car car, Lane conn)
         {
@@ -1898,7 +1944,9 @@ namespace Traffic.Sim
             if (length <= 6) return 0;
             double r = minRad[conn.Id];
             if (double.IsInfinity(r) || double.IsNaN(r) || r > 150) return 0;
-            return Math.Min(1.5, length * length / (8 * Math.Max(r, 4)));
+            // (On a turn to the left it swings wide: its middle is that much less inside, and its ends less far outside than that.)
+            bool left = conn.Turn == Turn.Left || conn.Turn == Turn.UTurn;
+            return Math.Min(1.5, length * length / (8 * Math.Max(r, 4))) * (left ? 1 - SwingWide : 1);
         }
 
         /// <summary>The width of a car, meters: what the places to wait in an intersection were measured for.</summary>
