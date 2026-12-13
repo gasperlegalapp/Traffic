@@ -1612,9 +1612,13 @@ namespace Traffic.Sim
                 bool joining = Junctions[conn.Node].Mode == JunctionMode.Free && foeConn.Next == conn.Next && foeConn.From != conn.From;
                 double look = bySigns ? Math.Max(80, Lanes[foeConn.From].SpeedLimit * 7) : joining ? Math.Max(80, Lanes[foeConn.From].SpeedLimit * 7) : 80;
                 double mySpeedOut = Math.Min(vc, Math.Sqrt(car.V * car.V + 2 * d.A * Math.Max(cz.SOut - u, 0)));
+                // The widest thing coming along the other way: waiting for it takes more room than waiting for a car does.
+                double widest = 0;
                 ForFoes(foeConn, look, (foe, uf) =>
                 {
-                    if (wait || foe == car) return;
+                    if (foe == car) return;
+                    if (!foe.Crashed && foe.Wid > widest && uf - foe.Len / 2 <= cz.FoeOut) widest = foe.Wid;
+                    if (wait) return;
                     double fFront = uf + foe.Len / 2;
                     double fRear = uf - foe.Len / 2;
                     if (fRear > cz.FoeOut) return;
@@ -1692,7 +1696,23 @@ namespace Traffic.Sim
                 });
                 if (wait)
                 {
-                    double dist = (blocked || atSign) && outside ? -myFront - 0.6 : dIn - 1.0;
+                    // Where to wait: a meter short of where the two ways come within 2.6 m of each other, line to line.
+                    // That leaves two cars 0.7 m apart, which is what it was made for. A school bus is half a meter wider
+                    // than a car, and stood 0.4 m from the traffic going by (under 0.8 m three times in ten). So anything
+                    // wider than a car waits further back, by as much as it is wider; and whoever waits for something
+                    // really big (a bus, a box truck, a semi) leaves that much more for it too. Still with its nose in
+                    // the intersection, where it waited there before: it is then clearing the box when the light turns,
+                    // as it was. And only at an intersection with a light or signs. Where roads merge or part, and on
+                    // the way in to a roundabout, the two ways run side by side for a long way before they meet: a
+                    // truck held back there stood at the mouth of the merge, not up at the point of it, and was run into.
+                    double roomy = (car.Wid > WideFrom ? car.Wid - CarWide : 0) + (widest > BigFrom ? widest - CarWide : 0);
+                    double holdAt = dIn - 1.0;
+                    if (roomy > 0.05 && cz.SIn - 1.0 > HoldInside && World.Nodes[conn.Node].Controlled)
+                    {
+                        double at = cz.InAt(conn.Path, foeConn.Path, Connectors.ConflictDist + roomy) - 0.25;
+                        holdAt = Math.Max(Math.Min(cz.SIn - 1.0, at), HoldInside) - myFront;
+                    }
+                    double dist = (blocked || atSign) && outside ? -myFront - 0.6 : holdAt;
                     if (!found || dist < stopDist)
                     {
                         stopDist = dist;
@@ -1843,6 +1863,13 @@ namespace Traffic.Sim
             }
             return ok && ExitHasSpace(car, conn);
         }
+
+        /// <summary>The width of a car, meters: what the places to wait in an intersection were measured for.</summary>
+        private const double CarWide = 1.9;
+        /// <summary>A vehicle wider than this keeps further back while it waits, and one wider than BigFrom is given more room by whoever waits for it.</summary>
+        private const double WideFrom = 2.0, BigFrom = 2.35;
+        /// <summary>How far past its stop line a vehicle's nose is, at the least, when it waits inside an intersection (just over Committed).</summary>
+        private const double HoldInside = 0.7;
 
         /// <summary>The braking, m/s², with which a car already in an intersection can be asked to hold back for one that cannot stop.</summary>
         private const double HoldBraking = 4.5;

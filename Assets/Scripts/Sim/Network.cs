@@ -26,6 +26,32 @@ namespace Traffic.Sim
         public double SIn, SOut;
         /// <summary>The same stretch, measured along the other connector.</summary>
         public double FoeIn, FoeOut;
+
+        private Dictionary<int, double> roomyIn;
+
+        /// <summary>
+        /// Where along this connector its line first comes within a given distance of the other
+        /// connector's: SIn for the distance the shared stretch is measured with, and sooner for
+        /// more, which is what a wide vehicle waiting for another has to keep. Worked out the
+        /// first time it is asked for each distance (to 5 cm) and kept.
+        /// </summary>
+        public double InAt(LanePath mine, LanePath theirs, double room)
+        {
+            int key = (int)Math.Round(room * 20);
+            if (roomyIn == null) roomyIn = new Dictionary<int, double>();
+            double at;
+            if (roomyIn.TryGetValue(key, out at)) return at;
+            at = SIn;
+            for (double s = 0; s < SIn; s += 0.25)
+            {
+                PathPose p = mine.At(s);
+                if (theirs.Project(p.X, p.Y).D >= room) continue;
+                at = s;
+                break;
+            }
+            roomyIn[key] = at;
+            return at;
+        }
     }
 
     public struct Sibling
@@ -284,7 +310,7 @@ namespace Traffic.Sim
     public static class Connectors
     {
         /// <summary>Paths closer than this (centerline to centerline) cannot be used by two cars at once.</summary>
-        private const double ConflictDist = 2.6;
+        public const double ConflictDist = 2.6;
         private const double DivergeDist = 3.0;
 
         /// <summary>
