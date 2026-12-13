@@ -108,6 +108,7 @@ namespace Traffic.Lab
             if (roads != null) roads.Destroy();
             if (carViews != null) carViews.Destroy();
             if (heat != null) heat.Destroy();
+            if (countView != null) countView.Destroy();
             selected = -1;
             selectedNode = -1;
             follow = false;
@@ -124,8 +125,18 @@ namespace Traffic.Lab
                 // A wreck carries further than a horn does, but not to a view of the whole map.
                 if (sound != null) sound.At(accident.Major ? "crash" : "bump", accident.X, accident.Y, accident.Major ? 1100 : 800, 1, 0.25f);
             };
+            // A count point that has had the traffic it asked for says so, once.
+            Sim.OnCountMet = tally =>
+            {
+                // (Not while building: the few cars that drive about then are not the traffic.)
+                if (building) return;
+                CountSpot spot = tally.Gate.Spot;
+                Toast((spot.Name.Length > 0 ? spot.Name : "Count point") + ": " + spot.Goal + " vehicles within " + CountCard.Clock(spot.Seconds) + ". Met.");
+                if (sound != null) sound.Ui("pop");
+            };
             Sim.Noisy = true;
             roads = new RoadView(world, transform);
+            countView = new CountView(world, transform);
             carViews = new CarViews(transform);
             roads.Night = carViews.Night = Mathf.SmoothStep(0, 1, dusk);
             // The traffic map, if it is switched on, carries over to the new roads: its colors start again from nothing.
@@ -133,6 +144,9 @@ namespace Traffic.Lab
             heat.Show(heatOn);
             Sim.TrackHeat = heatOn;
         }
+
+        /// <summary>The count points drawn on the ground.</summary>
+        private CountView countView;
 
         /// <summary>The traffic map laid over the roads, and whether it is shown.</summary>
         private HeatView heat;
@@ -386,6 +400,7 @@ namespace Traffic.Lab
             if (on) return;
             if (level != null && routesJoined < level.RouteCount) Toast("Not every route is joined up yet: nothing can get from " + routeMissing + ".");
             else if (level != null && drawing.Cost() > level.Budget + 0.5) Toast("These roads cost more than the budget, so the level will not count as solved.");
+            else if (world.Counts.Exists(c => c.Spot.Goal > 0 && !c.OnRoad)) Toast("No road runs through " + NameOf(world.Counts.Find(c => c.Spot.Goal > 0 && !c.OnRoad).Spot) + " yet, so it will count nothing.");
             else if (world.Entries.Count == 0 && drawing.Segments.Count > 0) Toast("No road reaches the edge of the map, the broken line, so no traffic will arrive.");
             else if (drawing.Faults().Count > 0) Toast("Traffic cannot get through everywhere. The trouble spots are ringed in red when you build.");
         }
@@ -480,6 +495,22 @@ namespace Traffic.Lab
                 : pen.StepSpeed(act == SignAct.Faster ? 1 : -1, out refused);
             if (refused != null) Toast(refused);
             sound.Ui(refused != null ? "no" : "click");
+            if (changed) DrawingChanged(before);
+        }
+
+        private static string NameOf(CountSpot spot)
+        {
+            return spot.Name.Length > 0 ? spot.Name : "a count point";
+        }
+
+        /// <summary>A button on the count tool's card was pressed.</summary>
+        private void CountAction(CountAct act)
+        {
+            string before = drawing.Serialize();
+            bool changed = act == CountAct.Remove ? pen.RemoveCount()
+                : act == CountAct.Fewer || act == CountAct.More ? pen.StepCountGoal(act == CountAct.More ? 1 : -1)
+                : pen.StepCountTime(act == CountAct.Longer ? 1 : -1);
+            sound.Ui(!changed ? "no" : act == CountAct.Remove ? "bulldoze" : "click");
             if (changed) DrawingChanged(before);
         }
 

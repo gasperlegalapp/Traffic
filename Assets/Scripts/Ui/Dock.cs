@@ -84,10 +84,10 @@ namespace Traffic.Ui
         public bool Building, Paused, CanUndo, CanRedo;
         /// <summary>0 draws roads, 1 bulldozes, 2 replaces a road with the kind chosen, 3 moves and bends what is there, 4 adds and removes lanes, 5 sets signs, lights and speed limits.</summary>
         public int Tool;
-        public static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign", "zone" };
-        public static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones" };
+        public static readonly string[] ToolIcons = { "road", "bulldoze", "replace", "move", "lane", "sign", "zone", "count" };
+        public static readonly string[] ToolNames = { "Road", "Bulldoze", "Replace", "Move", "Lanes", "Signs", "Zones", "Count" };
         /// <summary>The key that picks up each tool, shown small in the corner of its button so nobody has to be told.</summary>
-        public static readonly string[] ToolKeys = { "1", "B", "R", "M", "L", "T", "Z" };
+        public static readonly string[] ToolKeys = { "1", "B", "R", "M", "L", "T", "Z", "C" };
         /// <summary>The keys printed on the day and night switch and on Drive: whoever owns the keys sets them, as it may the tools' above.</summary>
         public static string NightKey = "K", DriveKey = "Enter", HeatKey = "H";
         /// <summary>What the zone tool paints: 1 residential, 2 commercial, 3 industrial, 0 to take zoning away.</summary>
@@ -159,6 +159,7 @@ namespace Traffic.Ui
                 Add(DockKind.Tool, 4, Button);
                 Add(DockKind.Tool, 5, Button);
                 Add(DockKind.Tool, 6, Button);
+                Add(DockKind.Tool, 7, Button);
                 Add(DockKind.Tool, 3, Button);
                 Add(DockKind.Tool, 2, Button);
                 Add(DockKind.Tool, 1, Button);
@@ -651,8 +652,9 @@ namespace Traffic.Ui
             switch (item.Kind)
             {
                 case DockKind.Tool:
-                    title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : item.Index == 6 ? "Zones" : "Signs";
-                    body = item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none.\nKey Z; press it again for the next zone."
+                    title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : item.Index == 6 ? "Zones" : item.Index == 7 ? "Count" : "Signs";
+                    body = item.Index == 7 ? "Count the vehicles that pass a point. Click a road, and everything that crosses that spot is counted, both ways and in every lane; the number stands over it while the traffic runs.\nA count point can ask for something: so many vehicles within so long. Set that on its card. It is met once that many have gone by within any stretch of that length.\nKey " + ToolKeys[7] + "."
+                        : item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none.\nKey Z; press it again for the next zone."
                         : item.Index == 5 ? "Set the rules of the road. Click a lane, and a card sets what runs the intersection it leads to (a traffic light, stop signs all round, a stop or yield sign on that street only, or nothing) and the speed limit posted on its road.\nThe rules are Ohio's: a stop sign means stop, then give way to anything close enough to be a danger; with no signs, the driver on the left gives way to the one on the right.\nKey T."
                         : item.Index == 0 ? "Draw roads. Pick a shape and a kind of road, then click on the ground.\nKeys 1, 2 and 3 pick the shape. Tab steps to the next kind of road, Shift+Tab back. Alt+click a road to build more of its kind."
                         : item.Index == 1 ? "Click a road to remove it.\nKey B."

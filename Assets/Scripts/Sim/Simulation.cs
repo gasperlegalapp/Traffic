@@ -168,6 +168,9 @@ namespace Traffic.Sim
         public int Dest = -1;
         /// <summary>When the journey began, and how long it would take on empty roads.</summary>
         public double Born, Ideal;
+        /// <summary>The count point this car was last counted at, and when: see Simulation.Counted.</summary>
+        public int CountedAt = -1;
+        public double CountedWhen;
         /// <summary>
         /// For a car that lives somewhere (see Residents): which resident's it is, the door it is
         /// heading for (both -1 for any other car), and whether it has that door ahead of it on
@@ -486,6 +489,7 @@ namespace Traffic.Sim
                 if (junction.PhaseCount > 0) junction.PhaseT = node.Id * 3 % 11;
                 Junctions.Add(junction);
             }
+            SetUpCounts();
         }
 
         // ---------------------------------------------------------------- cars
@@ -860,6 +864,7 @@ namespace Traffic.Sim
             DetectCrashes();
             Tick++;
             Time = Tick * Dt;
+            if (Tallies.Count > 0) SettleCounts();
             if (TrackHeat && Tick % HeatEvery == 0) FeelHeat();
         }
 
@@ -2303,8 +2308,11 @@ namespace Traffic.Sim
             car.GhostLane = car.Lane;
             car.LcOut = car.Lane;
             car.GhostOff = car.S - s;
+            int laneWas = car.Lane;
+            double sBefore = car.S;
             car.Lane = t.Id;
             car.S = s;
+            if (gateLanes != null) CountAcross(car, laneWas, sBefore);
             car.PrevLane = -1;
             car.Lat = side < 0 ? target.D : -target.D;
             car.LcFrom = car.Lat;
@@ -2494,7 +2502,9 @@ namespace Traffic.Sim
                     }
                     car.V = car.Gap < 0.05 ? Math.Min(car.V, car.LeadV * 0.8) : car.LeadV;
                 }
+                double sWas = car.S;
                 car.S += car.V * Dt;
+                if (gateLanes != null) CountPast(car, sWas);
                 if (Lanes[car.Lane].Kind == LaneKind.Connector && car.V < 0.3) car.BoxWait += Dt;
                 else if (car.V > 1 || Lanes[car.Lane].Kind != LaneKind.Connector) car.BoxWait = 0;
 

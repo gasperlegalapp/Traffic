@@ -7,7 +7,7 @@ namespace Traffic.Lab
     public enum Act
     {
         MoveUp, MoveDown, MoveLeft, MoveRight, TurnLeft, TurnRight, North, Night, Heat, DriveBuild,
-        Wheel, RoadStraight, RoadCurve, RoadRing, NextRoad, Higher, Lower, Zones, Lanes, Signs, Move, Replace, Bulldoze, Grid,
+        Wheel, RoadStraight, RoadCurve, RoadRing, NextRoad, Higher, Lower, Zones, Lanes, Signs, Count, Move, Replace, Bulldoze, Grid,
         Pause, StepOnce,
     }
 
@@ -44,16 +44,16 @@ namespace Traffic.Lab
         public static readonly string[] ActNames =
         {
             "Move the view up", "Move the view down", "Move the view left", "Move the view right", "Turn the view left", "Turn the view right", "North up", "Day and night", "Traffic map", "Drive, and back to Build",
-            "Tools at the pointer", "Road: straight", "Road: curve", "Road: roundabout", "Next kind of road", "Higher (bridge)", "Lower (tunnel)", "Zones", "Lanes", "Signs", "Move", "Replace", "Bulldoze", "Next grid size",
+            "Tools at the pointer", "Road: straight", "Road: curve", "Road: roundabout", "Next kind of road", "Higher (bridge)", "Lower (tunnel)", "Zones", "Lanes", "Signs", "Count points", "Move", "Replace", "Bulldoze", "Next grid size",
             "Pause", "One step forward",
         };
         /// <summary>Where each is used: 0 everywhere, 1 while building, 2 while driving. Two that are never used at once may share a key.</summary>
-        public static readonly int[] ActWhere = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2 };
+        public static readonly int[] ActWhere = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2 };
         public static readonly string[] WhereNames = { "THE VIEW, AND EVERYWHERE", "WHILE BUILDING", "WHILE DRIVING" };
         private static readonly KeyCode[] Defaults =
         {
             KeyCode.W, KeyCode.S, KeyCode.A, KeyCode.D, KeyCode.Q, KeyCode.E, KeyCode.N, KeyCode.K, KeyCode.H, KeyCode.Return,
-            KeyCode.Space, KeyCode.Alpha1, KeyCode.Alpha2, KeyCode.Alpha3, KeyCode.Tab, KeyCode.PageUp, KeyCode.PageDown, KeyCode.Z, KeyCode.L, KeyCode.T, KeyCode.M, KeyCode.R, KeyCode.B, KeyCode.G,
+            KeyCode.Space, KeyCode.Alpha1, KeyCode.Alpha2, KeyCode.Alpha3, KeyCode.Tab, KeyCode.PageUp, KeyCode.PageDown, KeyCode.Z, KeyCode.L, KeyCode.T, KeyCode.C, KeyCode.M, KeyCode.R, KeyCode.B, KeyCode.G,
             KeyCode.Space, KeyCode.Period,
         };
         public static readonly KeyCode[] Keys = (KeyCode[])Defaults.Clone();

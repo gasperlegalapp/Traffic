@@ -275,6 +275,8 @@ namespace Traffic.Sim
         public List<ArrowMark> Arrows = new List<ArrowMark>();
         /// <summary>Roads that come in from the edge of the map, where new vehicles arrive.</summary>
         public List<Approach> Entries = new List<Approach>();
+        /// <summary>The places where vehicles going by are counted, as they fall on these roads (EditableMap.Gates).</summary>
+        public List<CountGate> Counts = new List<CountGate>();
         /// <summary>Half the width of the square that contains everything.</summary>
         public double Extent;
     }

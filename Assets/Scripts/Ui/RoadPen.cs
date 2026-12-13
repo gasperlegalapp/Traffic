@@ -19,7 +19,82 @@ namespace Traffic.Ui
     public sealed class RoadPen
     {
         /// <summary>The tools, numbered as the toolbar numbers them.</summary>
-        public const int Road = 0, Bulldoze = 1, Replace = 2, Move = 3, Lane = 4, Signs = 5, Zone = 6;
+        public const int Road = 0, Bulldoze = 1, Replace = 2, Move = 3, Lane = 4, Signs = 5, Zone = 6, Count = 7;
+
+        // ---------------------------------------------------------------- count points
+
+        private int countPicked = -1;
+
+        /// <summary>The count point picked with the count tool, as the map numbers them; -1 with none picked.</summary>
+        public int CountPicked => tool == Count && map != null && countPicked < map.Counts.Count ? countPicked : -1;
+        /// <summary>The picked count point itself, and where it is.</summary>
+        public CountSpot PickedCount => CountPicked >= 0 ? map.Counts[CountPicked] : null;
+        public Vec CountPickedAt => CountPicked >= 0 ? map.Counts[CountPicked].At : new Vec(0, 0);
+
+        /// <summary>Ask more or fewer vehicles of the picked count point. True if that changed it.</summary>
+        public bool StepCountGoal(int direction)
+        {
+            if (CountPicked < 0 || !map.StepCountGoal(CountPicked, direction)) return false;
+            stamp++;
+            return true;
+        }
+
+        /// <summary>Give the picked count point's vehicles more or less time. True if that changed it.</summary>
+        public bool StepCountTime(int direction)
+        {
+            if (CountPicked < 0 || !map.StepCountTime(CountPicked, direction)) return false;
+            stamp++;
+            return true;
+        }
+
+        /// <summary>Take the picked count point away. True if it went.</summary>
+        public bool RemoveCount()
+        {
+            if (CountPicked < 0 || !map.RemoveCount(CountPicked)) return false;
+            countPicked = -1;
+            stamp++;
+            return true;
+        }
+
+        /// <summary>How near the pointer has to be to a count point to be on it.</summary>
+        private double CountGrab => Math.Max(7, Ghost.Pixel * 16);
+
+        /// <summary>
+        /// The count tool's picture: every count point ringed, the picked one strongly, and
+        /// under the pointer the line across the road where a click would put a new one.
+        /// </summary>
+        private void CountPicture()
+        {
+            int over = hasPointer ? map.CountNear(pointer, CountGrab) : -1;
+            for (int i = 0; i < map.Counts.Count; i++)
+            {
+                bool hot = i == over || i == CountPicked;
+                Ghost.Ring(map.Counts[i].At, Ghost.AtLeast(i == CountPicked ? 9 : 7, 12), Ghost.AtLeast(1.2, 3), hot ? 0xFFFFFFFF : 0xB0FFFFFF);
+            }
+            if (!hasPointer || over >= 0) return;
+            Vec on;
+            int seg = map.NearestSegment(pointer, EditableMap.SnapRoad * 1.5, out on);
+            if (seg < 0) return;
+            EditSegment s = map.Segments[seg];
+            // Square across the road at the nearest point of its line.
+            Vec[] line = map.Trace(s);
+            double best = double.MaxValue, heading = 0;
+            for (int i = 0; i + 1 < line.Length; i++)
+            {
+                Vec a = line[i], b = line[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y, len2 = dx * dx + dy * dy;
+                if (len2 < 1e-9) continue;
+                double t = Math.Max(0, Math.Min(1, ((on.X - a.X) * dx + (on.Y - a.Y) * dy) / len2));
+                double d = Dist(on, new Vec(a.X + dx * t, a.Y + dy * t));
+                if (d >= best) continue;
+                best = d;
+                heading = Math.Atan2(dy, dx);
+            }
+            double nx = -Math.Sin(heading), ny = Math.Cos(heading), half = s.Type.Width / 2 + 1.2;
+            // (A one-way road's lanes lie to one side of its line unless it is centered on it; near enough for a preview.)
+            Ghost.Stroke(new[] { new Vec(on.X + nx * half, on.Y + ny * half), new Vec(on.X - nx * half, on.Y - ny * half) }, Ghost.AtLeast(1.6, 4), 0xFFFFFFFF);
+            Ghost.Ring(on, Ghost.AtLeast(7, 12), Ghost.AtLeast(1.0, 2.5), 0xD0FFFFFF);
+        }
 
         private ZoneKind zoning = ZoneKind.Residential;
         private bool zoneDrag;
@@ -455,6 +530,7 @@ namespace Traffic.Ui
             grabNode = grabSegment = -1;
             picked = laneDrag = grabLane = false;
             zoneDrag = false;
+            countPicked = -1;
             stroke = null;
             strokeTie = -1;
             pressed = false;
@@ -474,6 +550,11 @@ namespace Traffic.Ui
             if (Picking)
             {
                 picked = false;
+                return;
+            }
+            if (tool == Count)
+            {
+                countPicked = -1;
                 return;
             }
             if (shape == Curve && hasStart)
@@ -504,6 +585,8 @@ namespace Traffic.Ui
             {
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue.";
+                if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles within so long. Click a road for another count point.")
+                    : "Click a road to count the vehicles that pass that point. Click a count point to pick it.";
                 if (tool == Bulldoze) return "Click a road to remove it.";
                 if (tool == Replace) return "Click a road to change it to the kind chosen.";
                 if (tool == Move) return "Drag a point to move it. Drag the middle of a road to bend it, or pull it back straight.";
@@ -539,8 +622,29 @@ namespace Traffic.Ui
             pointer = p;
             hasPointer = true;
             stamp++;
+            if (tool == Count)
+            {
+                // On a count point: pick it. On a road: put one there, and pick that.
+                int near = map.CountNear(p, CountGrab);
+                if (near >= 0)
+                {
+                    countPicked = near;
+                    return false;
+                }
+                int made;
+                refused = map.TryAddCount(p, out made);
+                countPicked = made;
+                return refused == null;
+            }
             if (tool == Bulldoze)
             {
+                // A count point right under the pointer goes before the road it is on.
+                int spot = map.CountNear(p, Math.Max(5, Ghost.Pixel * 10));
+                if (spot >= 0)
+                {
+                    if (map.Counts[spot].Locked) refused = "That count point came with the level.";
+                    return map.RemoveCount(spot);
+                }
                 Vec on;
                 int seg = map.NearestSegment(p, EditableMap.SnapRoad * 1.5, out on);
                 if (seg >= 0 && map.Segments[seg].Locked) refused = "That road came with the level.";
@@ -1551,9 +1655,11 @@ namespace Traffic.Ui
                     Ghost.Stand(start, true, false);
                 }
                 if (Picking) LanePicture();
+                if (tool == Count) CountPicture();
                 return;
             }
-            if (tool == Zone) ZonePicture();
+            if (tool == Count) CountPicture();
+            else if (tool == Zone) ZonePicture();
             else if (tool == Bulldoze || tool == Replace) OverRoad();
             else if (tool == Move) Handles();
             else if (Picking) LanePicture();

@@ -91,6 +91,8 @@ namespace Traffic.Sim
         public int Stars(Simulation sim, double cost, World world)
         {
             if (sim.Arrived < TripsToFinish || cost > Budget + 0.5 || Connected(world) < RouteCount) return 0;
+            // And every count point the level set has had the traffic it asked for.
+            if (sim.CountGoalsMet < sim.CountGoals) return 0;
             double slowdown = sim.TripIdeal > 0 ? sim.TripSeconds / sim.TripIdeal : 99;
             return slowdown <= ThreeStars ? 3 : slowdown <= TwoStars ? 2 : 1;
         }
@@ -113,6 +115,15 @@ namespace Traffic.Sim
             if (flow == "out") map.AddLocked(at, outside, type);
             else map.AddLocked(outside, at, type);
             map.Ends.Add(new MapEnd { Name = name, At = outside, Color = Colors[map.Ends.Count % Colors.Length] });
+        }
+
+        /// <summary>
+        /// A place the level wants traffic past: so many vehicles within so many seconds. It
+        /// need not be on a road: the player may have to run one through it.
+        /// </summary>
+        public static void Count(EditableMap map, string name, double x, double y, int goal, double seconds)
+        {
+            map.Counts.Add(new CountSpot { At = new Vec(x, y), Goal = goal, Seconds = seconds, Locked = true, Name = name });
         }
 
         /// <summary>A road that is already there, running right across the map from one named place to another.</summary>
@@ -191,6 +202,19 @@ namespace Traffic.Sim
                 Blurb = "A river runs down the middle, and everyone wants to be on the other side. A road cannot cross water on the ground: draw one across and it becomes a bridge, which costs twice as much and needs dry land at each end to climb from.",
                 Budget = 3000, TripsToFinish = 90, Arrivals = 5,
             }.Between("West St", "East St", 2).Between("Mill Ln", "Quarry Rd").Between("West St", "Quarry Rd").Between("Mill Ln", "East St"),
+
+            new Level(map =>
+            {
+                Level.End(map, "West St", -260, 0, "s2");
+                Level.End(map, "East St", 260, 0, "s2");
+                // Off the straight line between them, and on nothing: the road has to be brought to it.
+                Level.Count(map, "Market", 0, 120, 30, 180);
+            })
+            {
+                Name = "Past the Market",
+                Blurb = "West Street and East Street face each other across the field, and a straight road would join them. But the market wants the traffic to come by: 30 vehicles past its count point within three minutes. Run the road through the point.",
+                Budget = 1400, TripsToFinish = 40,
+            }.Between("West St", "East St"),
         };
     }
 }

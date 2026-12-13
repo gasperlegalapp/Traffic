@@ -18,13 +18,16 @@ The sun is low and warm, so trees, lamp posts and trucks throw long shadows. Roa
 
 ## Puzzles
 
-Five so far. Each starts with roads coming in at the edges of an empty square, traffic that wants to get from some of them to others, and a budget. Build roads to join every route, press Drive, and the level is solved once enough journeys have been finished. Stars go by how little the traffic was held up.
+Six so far. Each starts with roads coming in at the edges of an empty square, traffic that wants to get from some of them to others, and a budget. Build roads to join every route, press Drive, and the level is solved once enough journeys have been finished. Stars go by how little the traffic was held up.
 
 - **First Link:** join two streets.
 - **Four Corners:** four roads, everyone going everywhere. A crossroads works; a roundabout works better.
 - **On and Off:** get traffic between a highway and a side road with an exit and a merge.
 - **Over or Through:** join two roads across a busy avenue without stopping it.
 - **The River:** a river down the middle and everyone wants to cross. A road drawn across water becomes a bridge, at twice the price.
+- **Past the Market:** two streets a straight road would join, and a market off to one side that wants 30 vehicles past its count point within three minutes. The road has to go by way of it.
+
+A **count point** counts the vehicles that pass a spot on a road, both ways and in every lane. The Count tool (key C) puts one on any road of your own map: its number stands over it while the traffic runs, and its card can give it a goal, so many vehicles within so long, which turns green once that many have gone by within any stretch of that length.
 
 ## Driver Lab
 

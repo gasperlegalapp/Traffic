@@ -378,6 +378,7 @@ namespace Traffic.Sim
             // Shared, not copied: a copy is made to try a road on, many times a second, and trying a road never touches the zones.
             copy.Zones = Zones;
             copy.Built = Built;
+            copy.Counts = Counts;
             foreach (EditSegment s in Segments)
             {
                 var piece = new EditSegment { A = s.A, B = s.B, Type = s.Type, Curved = s.Curved, Mid = s.Mid, Ring = s.Ring, Level = s.Level, Locked = s.Locked, Limit = s.Limit, ControlAtA = s.ControlAtA, ControlAtB = s.ControlAtB, LaneAtA = s.LaneAtA, LaneAtB = s.LaneAtB };
@@ -2777,6 +2778,7 @@ namespace Traffic.Sim
             DropUnusedNodes();
             Zones = new Dictionary<long, ZoneKind>();
             Built = new List<Lot>();
+            Counts.RemoveAll(c => !c.Locked);
         }
 
         // ---------------------------------------------------------------- building
@@ -3432,6 +3434,8 @@ namespace Traffic.Sim
             // Keep the surroundings the same size however much has been drawn.
             world.Extent = Math.Max(world.Extent, 400);
             world.Waters.AddRange(Waters);
+            // Where vehicles are counted, as it falls on these roads. (Nothing to do unless there are count points.)
+            if (Counts.Count > 0) world.Counts = Gates(world);
             // Name the places at the edge of the map.
             foreach (MapEnd end in Ends)
             {
@@ -4745,9 +4749,13 @@ namespace Traffic.Sim
                 sb.Append(';');
             }
             // The zoned squares come last, and only when there are some: a map with none saves as it always did.
-            if (Zones.Count > 0) sb.Append('|').Append(ZonesText());
+            // (And when there are count points, which come after them: the parts are told apart by their order.)
+            string counts = CountsText();
+            if (Zones.Count > 0 || counts.Length > 0) sb.Append('|').Append(ZonesText());
             // And after them the lots that are built, so that they come back as they were.
-            if (Zones.Count > 0 && Built.Count > 0) sb.Append('|').Append(LotsText());
+            if ((Zones.Count > 0 && Built.Count > 0) || counts.Length > 0) sb.Append('|').Append(Zones.Count > 0 ? LotsText() : "");
+            // Last, the player's count points.
+            if (counts.Length > 0) sb.Append('|').Append(counts);
             return sb.ToString();
         }
 
@@ -4771,6 +4779,8 @@ namespace Traffic.Sim
         {
             double bound = like.Bound;
             var map = new EditableMap { Bound = bound, Ends = like.Ends, Waters = like.Waters };
+            // The count points that came with the level are the level's; the player's own are read from the text.
+            foreach (CountSpot spot in like.Counts) if (spot.Locked) map.Counts.Add(spot);
             if (string.IsNullOrEmpty(text)) return map;
             try
             {
@@ -4854,10 +4864,13 @@ namespace Traffic.Sim
                 }
                 if (halves.Length > 2) map.ReadZones(halves[2]);
                 if (halves.Length > 3) map.ReadLots(halves[3]);
+                if (halves.Length > 4) map.ReadCounts(halves[4]);
             }
             catch (Exception)
             {
-                return new EditableMap { Bound = bound, Ends = like.Ends, Waters = like.Waters };
+                var empty = new EditableMap { Bound = bound, Ends = like.Ends, Waters = like.Waters };
+                foreach (CountSpot spot in like.Counts) if (spot.Locked) empty.Counts.Add(spot);
+                return empty;
             }
             map.Mend();
             return map;

@@ -526,6 +526,7 @@ namespace Traffic.Lab
             Dock.ToolKeys[RoadPen.Move] = GameSettings.KeyName(GameSettings.Key(Act.Move));
             Dock.ToolKeys[RoadPen.Lane] = GameSettings.KeyName(GameSettings.Key(Act.Lanes));
             Dock.ToolKeys[RoadPen.Signs] = GameSettings.KeyName(GameSettings.Key(Act.Signs));
+            Dock.ToolKeys[RoadPen.Count] = GameSettings.KeyName(GameSettings.Key(Act.Count));
             Dock.ToolKeys[RoadPen.Zone] = GameSettings.KeyName(GameSettings.Key(Act.Zones));
             Dock.NightKey = GameSettings.KeyName(GameSettings.Key(Act.Night));
             Dock.HeatKey = GameSettings.KeyName(GameSettings.Key(Act.Heat));

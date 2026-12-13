@@ -26,6 +26,7 @@ namespace Traffic.Lab
         private readonly Dock dock = new Dock();
         private readonly LaneCard laneCard = new LaneCard();
         private readonly SignCard signCard = new SignCard();
+        private readonly CountCard countCard = new CountCard();
         /// <summary>The tools in a ring at the pointer (a right-click with nothing in hand, or the space bar), and the place on the ground it was opened over.</summary>
         private readonly Wheel wheel = new Wheel();
         private Vec wheelAt;
@@ -246,7 +247,32 @@ namespace Traffic.Lab
                 }
             }
 
+            // Beside a count point picked with the count tool: what it asks.
+            if (building && pen.CountPicked >= 0)
+            {
+                Vec at = pen.CountPickedAt;
+                Vector3 spot = cam.WorldToScreenPoint(MeshKit.ToWorld(at.X, at.Y));
+                if (spot.z > 0)
+                {
+                    CountSpot picked = pen.PickedCount;
+                    countCard.Goal = picked.Goal;
+                    countCard.Seconds = picked.Seconds;
+                    countCard.Locked = picked.Locked;
+                    countCard.Name = picked.Name;
+                    countCard.Layout(spot.x / scale, (Screen.height - spot.y) / scale, w, (float)dock.Top - 8);
+                    if (e.type == EventType.Repaint) countCard.Draw(surface, mouse.x, mouse.y);
+                    if (e.type == EventType.MouseDown && e.button == 0 && countCard.Contains(mouse.x, mouse.y))
+                    {
+                        CountAct act = countCard.ItemAt(mouse.x, mouse.y);
+                        if (act != CountAct.None) CountAction(act);
+                        e.Use();
+                    }
+                    overCard |= countCard.Contains(mouse.x, mouse.y);
+                }
+            }
+
             if (e.type == EventType.Repaint) DrawPlaceNames(scale);
+            if (e.type == EventType.Repaint) DrawCounts(scale);
             if (level != null && stars > 0 && !resultShown) DrawResult(w, h);
 
             // On the ground while a road is being drawn: a few words at each place it will make an intersection.
@@ -531,6 +557,36 @@ namespace Traffic.Lab
             }
         }
 
+        /// <summary>
+        /// Over each count point, what it asks or what it has counted: while building, the goal
+        /// ("30 within 3:00", or "Counts"); with the traffic running, how many have gone by, and
+        /// against a goal how many within the time it gives, in green once that is met.
+        /// </summary>
+        private void DrawCounts(float scale)
+        {
+            if (world == null || world.Counts == null || world.Counts.Count == 0 || InMenu) return;
+            for (int i = 0; i < world.Counts.Count; i++)
+            {
+                CountGate gate = world.Counts[i];
+                CountSpot spot = gate.Spot;
+                Vector3 p = cam.WorldToScreenPoint(MeshKit.ToWorld(gate.At.X, gate.At.Y, (float)gate.Height + 2.2f));
+                if (p.z <= 0) continue;
+                Tally tally = !building && Sim != null && i < Sim.Tallies.Count ? Sim.Tallies[i] : null;
+                string text = spot.Name.Length > 0 ? spot.Name + ":  " : "";
+                bool met = tally != null && tally.Met;
+                if (!gate.OnRoad) text += spot.Goal > 0 ? CountCard.Asked(spot.Goal, spot.Seconds) + ". No road here yet." : "No road here yet.";
+                else if (tally == null) text += CountCard.Asked(spot.Goal, spot.Seconds);
+                else if (spot.Goal == 0) text += tally.Count + "   (" + tally.Lately + " a minute)";
+                else if (met) text += "Met: " + spot.Goal + " within " + CountCard.Clock(spot.Seconds) + "   (" + tally.Count + " in all)";
+                else text += tally.Lately + " of " + spot.Goal + " within " + CountCard.Clock(spot.Seconds) + "   (" + tally.Count + " in all)";
+                Vector2 size = label.CalcSize(new GUIContent(text));
+                var r = new Rect(p.x / scale - size.x / 2 - 10, (Screen.height - p.y) / scale - 30, size.x + 20, 26);
+                surface.Fill(r.x, r.y, r.width, r.height, 8, met ? 0xF02E9E4Fu : 0xEB141A1Eu);
+                surface.Stroke(r.x, r.y, r.width, r.height, 8, 1.5, 0xCCFFFFFFu);
+                GUI.Label(new Rect(r.x + 10, r.y + 3, size.x + 4, 20), text, label);
+            }
+        }
+
         /// <summary>The card that says a level is complete, and how well.</summary>
         private void DrawResult(float w, float h)
         {
@@ -738,6 +794,16 @@ namespace Traffic.Lab
                     ? routesJoined + " of " + level.RouteCount + " routes joined. Nothing can get from " + routeMissing + " yet."
                     : "Every route is joined." + (building ? " Press Drive to see how it copes." : ""), label);
                 if (!building) GUILayout.Label(Sim.Arrived + " of " + level.TripsToFinish + " journeys finished.", label);
+                // And what its count points ask.
+                for (int i = 0; world != null && i < world.Counts.Count; i++)
+                {
+                    CountSpot spot = world.Counts[i].Spot;
+                    if (!spot.Locked || spot.Goal == 0) continue;
+                    Tally tally = !building && i < Sim.Tallies.Count ? Sim.Tallies[i] : null;
+                    string asked = spot.Name + ": " + spot.Goal + " vehicles past it within " + CountCard.Clock(spot.Seconds) + ".";
+                    GUILayout.Label(!world.Counts[i].OnRoad ? asked + " No road runs through it yet."
+                        : tally == null ? asked : tally.Met ? asked + " Met." : asked + " " + tally.Lately + " so far.", label);
+                }
             }
             if (building)
             {
@@ -1104,7 +1170,7 @@ namespace Traffic.Lab
                         // With nothing in hand to take back, it opens the wheel of tools where the pointer is.
                         if (panning && !panMoved && building)
                         {
-                            if (pen.Busy || pen.Picked) pen.Back();
+                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0) pen.Back();
                             else OpenWheel(pixel, scale);
                         }
                         panning = false;
@@ -1160,7 +1226,7 @@ namespace Traffic.Lab
                         // Esc lets go of whatever is in hand; with nothing in hand it opens the menu.
                         if (e.keyCode == KeyCode.Escape)
                         {
-                            if (pen.Busy || pen.Picked) StopDrawing();
+                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0) StopDrawing();
                             else OpenPause();
                         }
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);
@@ -1185,6 +1251,7 @@ namespace Traffic.Lab
                         else if (Key(e, Act.Move)) pen.Tool = RoadPen.Move;
                         else if (Key(e, Act.Lanes)) pen.Tool = RoadPen.Lane;
                         else if (Key(e, Act.Signs)) pen.Tool = RoadPen.Signs;
+                        else if (Key(e, Act.Count)) pen.Tool = RoadPen.Count;
                         else if (Key(e, Act.Night)) SetNight(!night);
                         else if (Key(e, Act.Heat)) SetHeat(!heatOn);
                         else if (Key(e, Act.Replace)) pen.Tool = RoadPen.Replace;

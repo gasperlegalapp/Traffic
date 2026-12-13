@@ -2819,6 +2819,11 @@ namespace Traffic.Tests
                     add(P(-120, -260), P(-120, 16.7), "s2", null, 0);
                     add(P(130, 260), P(130, -15.6), "s2", null, 0);
                     break;
+                case 5:
+                    // Up to the market and down again.
+                    add(P(-260, 0), P(0, 120), "s2", null, 0);
+                    add(P(0, 120), P(260, 0), "s2", null, 0);
+                    break;
             }
         }
 
@@ -2855,6 +2860,7 @@ namespace Traffic.Tests
         [TestCase(2)]
         [TestCase(3)]
         [TestCase(4)]
+        [TestCase(5)]
         public void ASolvedLevelCarriesItsTrafficToTheEnd(int index)
         {
             Level level = Levels.All[index];

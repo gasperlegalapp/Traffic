@@ -144,6 +144,7 @@ internal static class Program
         // Each row is one state of the toolbar, with the pointer resting on something.
         var states = new (string Name, Action<Dock> Set, DockKind Point, int Index)[]
         {
+            ("The count tool, and its card: only counting, asking for 30 within 3:00, and one that came with a puzzle", d => { d.Building = true; d.Tool = 7; d.CanUndo = true; d.Hint = "Click a road to count the vehicles that pass that point. Click a count point to pick it."; }, DockKind.None, 0),
             ("Driving with the traffic map on, pointing at its switch", d => { d.Rate = 0; d.Heat = true; }, DockKind.Heat, 0),
             ("Building with the traffic map on", d => { d.Building = true; d.Road = 1; d.Heat = true; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.None, 0),
             ("Building, pointing at the wide avenue", d => { d.Building = true; d.Road = 0; d.CanUndo = true; d.Hint = "Click where the road starts."; }, DockKind.Road, 3),
@@ -193,6 +194,14 @@ internal static class Program
             // The two tall ones either side of the toolbar, the short one above it.
             card.Layout(i == 0 ? 174 : i == 1 ? 1098 : 640, i == 2 ? 270 : 372, w, h);
             card.Draw(s, i == 0 ? 100 : i == 1 ? 1020 : 560, i == 0 ? 82 : i == 1 ? 168 : 150);
+        }
+        // The count tool's card: a point that only counts, one that asks for something, and one that came with a puzzle.
+        for (int i = 0; i < 3; i++)
+        {
+            var card = new CountCard { Goal = i == 0 ? 0 : 30, Seconds = 180, Locked = i == 2, Name = i == 2 ? "Market" : "" };
+            s.OffsetY = 0;
+            card.Layout(190 + i * 450, 272, w, h);
+            card.Draw(s, i == 1 ? 190 + 450 + 100 : -1, i == 1 ? 272 - 34 - 150 : -1);
         }
         // Every icon, large, to check the drawing.
         s.OffsetY = states.Length * h;
@@ -469,6 +478,16 @@ internal static class PenScenes
         pen.Grid = 25;
         Click(pen, -72, -31, px);
         add("The fine grid, for close work: a one-way street between two of its crossings", pen, 58, -27, 0, 0, z);
+
+        pen = New("a4", -150, 20, 150, 20);
+        pen.Tool = RoadPen.Count;
+        add("Count tool: over a road, the line a click would count across", pen, 30, 24, 0, 0, 2.2);
+
+        pen = New("a4", -150, 20, 150, 20, 40, -90, 40, 110);
+        pen.Tool = RoadPen.Count;
+        Click(pen, -60, 22, px);
+        Click(pen, 41, -35, px);
+        add("Count tool: two count points, the second one picked (the card goes beside it)", pen, 100, -30, 0, 0, 2.2);
 
         pen = New("a4", -150, 20, 150, 20);
         pen.Tool = RoadPen.Lane;

@@ -167,6 +167,21 @@ namespace Traffic.Tests
                         }
                         pen.Hover(p, pixel);
                     }
+                    else if (a >= 97)
+                    {
+                        // The count tool: a count point on a road, and now and then what it asks, or away with it again.
+                        pen.Tool = RoadPen.Count;
+                        Vec p = onRoad();
+                        int act = rng.Next(4);
+                        what += "count tool, action " + act + " (" + p.X + "," + p.Y + ")";
+                        pen.Hover(p, pixel);
+                        pen.Click(p, out refused);
+                        if (pen.CountPicked < 0) { }
+                        else if (act == 0) pen.StepCountGoal(1);
+                        else if (act == 1) pen.StepCountTime(rng.Next(2) * 2 - 1);
+                        else if (act == 2) pen.RemoveCount();
+                        pen.Hover(p, pixel);
+                    }
                     else
                     {
                         pen.Tool = RoadPen.Signs;
