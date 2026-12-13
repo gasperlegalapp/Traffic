@@ -52,6 +52,60 @@ namespace Traffic.Tests
             return best;
         }
 
+        /// <summary>
+        /// Run a crossing of two roads at a light, and note how near each vehicle standing in the
+        /// intersection waiting for somebody was passed by one going by at speed: the least gap
+        /// of each pass, for waiting vehicles wider than a car and for cars.
+        /// </summary>
+        private static Simulation Watch(string one, string other, uint seed, int minutes, Simulation like, bool leftTurnsOnly, List<double> wide, List<double> cars)
+        {
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(new Vec(-300, 0), new Vec(300, 0), RoadType.ById(one), true));
+            Assert.IsNull(map.TryAdd(new Vec(0, -300), new Vec(0, 300), RoadType.ById(other), true));
+            World world = map.ToWorld();
+            var sim = new Simulation(world, seed) { ArrivalsPerMinute = like.ArrivalsPerMinute, MaxCars = 250, ArrivalBuses = like.ArrivalBuses, ArrivalTrucks = like.ArrivalTrucks, BigTrucks = like.BigTrucks };
+            var open = new Dictionary<long, double>();
+            var isWide = new Dictionary<long, bool>();
+            for (int step = 0; step < 30 * 60 * minutes; step++)
+            {
+                sim.Step();
+                var seen = new HashSet<long>();
+                foreach (Car w in sim.Cars)
+                {
+                    // Standing in the intersection waiting for somebody: on its way through, or with its nose over the stop line.
+                    Lane lane = world.Lanes[w.Lane];
+                    if (lane.Kind == LaneKind.Road)
+                    {
+                        if (lane.Connectors == null || w.S + w.Len / 2 < lane.Length + 0.5 || lane.ConnectorFor(w.Turn) < 0) continue;
+                        lane = world.Lanes[lane.ConnectorFor(w.Turn)];
+                    }
+                    if (!world.Nodes[lane.Node].Controlled || (leftTurnsOnly && lane.Turn != Turn.Left) || w.Crashed || w.V > 0.5 || w.StopKind != Binding.Yield) continue;
+                    List<Box> mine = null;
+                    foreach (Car p in sim.Cars)
+                    {
+                        if (p == w || p.V < 4 || p.Crashed) continue;
+                        if ((p.X - w.X) * (p.X - w.X) + (p.Y - w.Y) * (p.Y - w.Y) > 400) continue;
+                        if (mine == null) mine = Boxes(w);
+                        double gap = double.MaxValue;
+                        foreach (Box x in mine) foreach (Box y in Boxes(p)) gap = Math.Min(gap, Gap(x, y));
+                        if (gap > 2.5) continue;
+                        long key = w.Id * 100000L + p.Id;
+                        seen.Add(key);
+                        double was;
+                        if (!open.TryGetValue(key, out was) || gap < was) open[key] = gap;
+                        isWide[key] = w.Wid > 2;
+                    }
+                }
+                foreach (long key in open.Keys.ToList())
+                {
+                    if (seen.Contains(key)) continue;
+                    (isWide[key] ? wide : cars).Add(open[key]);
+                    open.Remove(key);
+                }
+            }
+            return sim;
+        }
+
         [Test]
         public void AWideVehicleWaitingToTurnLeftKeepsItsDistanceFromTheTrafficGoingBy()
         {
@@ -59,52 +113,10 @@ namespace Traffic.Tests
             var wide = new List<double>();
             var cars = new List<double>();
             int crashes = 0, through = 0;
+            var traffic = new Simulation(new World()) { ArrivalsPerMinute = 9, ArrivalBuses = 0.08, ArrivalTrucks = 0.16, BigTrucks = 0.4 };
             foreach (uint seed in new uint[] { 1, 2 })
             {
-                var map = new EditableMap();
-                Assert.IsNull(map.TryAdd(new Vec(-300, 0), new Vec(300, 0), RoadType.ById("a4t"), true));
-                Assert.IsNull(map.TryAdd(new Vec(0, -300), new Vec(0, 300), RoadType.ById("a4t"), true));
-                World world = map.ToWorld();
-                var sim = new Simulation(world, seed) { ArrivalsPerMinute = 9, MaxCars = 250, ArrivalBuses = 0.08, ArrivalTrucks = 0.16, BigTrucks = 0.4 };
-                var open = new Dictionary<long, double>();
-                var isWide = new Dictionary<long, bool>();
-                for (int step = 0; step < 30 * 60 * 6; step++)
-                {
-                    sim.Step();
-                    var seen = new HashSet<long>();
-                    foreach (Car w in sim.Cars)
-                    {
-                        // Standing in the intersection waiting for somebody: on its way through, or with its nose over the stop line.
-                        Lane lane = world.Lanes[w.Lane];
-                        if (lane.Kind == LaneKind.Road)
-                        {
-                            if (lane.Connectors == null || w.S + w.Len / 2 < lane.Length + 0.5 || lane.ConnectorFor(w.Turn) < 0) continue;
-                            lane = world.Lanes[lane.ConnectorFor(w.Turn)];
-                        }
-                        if (!world.Nodes[lane.Node].Controlled || lane.Turn != Turn.Left || w.Crashed || w.V > 0.5 || w.StopKind != Binding.Yield) continue;
-                        List<Box> mine = null;
-                        foreach (Car p in sim.Cars)
-                        {
-                            if (p == w || p.V < 4 || p.Crashed) continue;
-                            if ((p.X - w.X) * (p.X - w.X) + (p.Y - w.Y) * (p.Y - w.Y) > 400) continue;
-                            if (mine == null) mine = Boxes(w);
-                            double gap = double.MaxValue;
-                            foreach (Box x in mine) foreach (Box y in Boxes(p)) gap = Math.Min(gap, Gap(x, y));
-                            if (gap > 2.5) continue;
-                            long key = w.Id * 100000L + p.Id;
-                            seen.Add(key);
-                            double was;
-                            if (!open.TryGetValue(key, out was) || gap < was) open[key] = gap;
-                            isWide[key] = w.Wid > 2;
-                        }
-                    }
-                    foreach (long key in open.Keys.ToList())
-                    {
-                        if (seen.Contains(key)) continue;
-                        (isWide[key] ? wide : cars).Add(open[key]);
-                        open.Remove(key);
-                    }
-                }
+                Simulation sim = Watch("a4t", "a4t", seed, 6, traffic, true, wide, cars);
                 crashes += sim.Crashes;
                 through += sim.Left;
             }
@@ -121,6 +133,34 @@ namespace Traffic.Tests
             // A car is as it was, unless it is something wide going by: then it has more room too.
             Assert.Greater(cars[0], 0.6);
             Assert.Greater(through, 500, "and the crossing still passes its traffic");
+        }
+
+        [Test]
+        public void ALongVehicleComingRoundATurnIsGivenRoomForItsMiddle()
+        {
+            // An avenue with a turning lane crossing a street, and a great many buses, box trucks and semis. One of them
+            // finishing a left turn off the street comes round into the lane beside the turning lane, with its middle
+            // well inside the line it is counted on; a car at the head of the turning lane, setting off on its green,
+            // used to pull up beside that line, or set off again as soon as the tail had passed the place the two ways
+            // cross, and the middle of the bus went by its nose at half a meter.
+            var wide = new List<double>();
+            var cars = new List<double>();
+            int crashes = 0, through = 0;
+            var traffic = new Simulation(new World()) { ArrivalsPerMinute = 6, ArrivalBuses = 0.2, ArrivalTrucks = 0.3, BigTrucks = 0.8 };
+            foreach (uint seed in new uint[] { 1, 2, 3 })
+            {
+                Simulation sim = Watch("a4t", "s2", seed, 8, traffic, false, wide, cars);
+                crashes += sim.Crashes;
+                through += sim.Left;
+            }
+            cars.Sort();
+            int close = cars.Count(g => g < 0.8);
+            TestContext.WriteLine("ACC room for a long vehicle: cars standing in the intersection were passed " + cars.Count + " times, " + close + " of them within 0.8 m, the closest at " + cars[0].ToString("0.00")
+                + " m; through " + through + ", crashes " + crashes);
+            Assert.AreEqual(0, crashes);
+            Assert.Greater(cars.Count, 150);
+            Assert.AreEqual(0, close, "a car standing in the intersection was passed within 0.8 m");
+            Assert.Greater(through, 400, "and the crossing still passes its traffic");
         }
     }
 }

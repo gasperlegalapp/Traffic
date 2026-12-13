@@ -1613,15 +1613,27 @@ namespace Traffic.Sim
                 double look = bySigns ? Math.Max(80, Lanes[foeConn.From].SpeedLimit * 7) : joining ? Math.Max(80, Lanes[foeConn.From].SpeedLimit * 7) : 80;
                 double mySpeedOut = Math.Min(vc, Math.Sqrt(car.V * car.V + 2 * d.A * Math.Max(cz.SOut - u, 0)));
                 // The widest thing coming along the other way: waiting for it takes more room than waiting for a car does.
-                double widest = 0;
+                // And the most that anything long among them cuts the inside of its turn.
+                double widest = 0, swing = 0;
+                bool lit = World.Nodes[conn.Node].Controlled;
                 ForFoes(foeConn, look, (foe, uf) =>
                 {
                     if (foe == car) return;
-                    if (!foe.Crashed && foe.Wid > widest && uf - foe.Len / 2 <= cz.FoeOut) widest = foe.Wid;
+                    // A bus or a trailer lies along the line from its tail to its nose, so in a turn its middle is inside
+                    // the line it is counted on. It is in the way for as long as that lasts: until its tail is half its
+                    // length past the stretch the two ways share, or out of the intersection. (A car set off the moment
+                    // the tail had passed that stretch, with the middle of the trailer still coming round beside it.)
+                    double swings = lit ? Swing(foe, foeConn) : 0;
+                    double foeOut = swings > 0.2 ? Math.Min(foeConn.Length, cz.FoeOut + LongPart(foe) / 2) : cz.FoeOut;
+                    if (!foe.Crashed && uf - foe.Len / 2 <= foeOut)
+                    {
+                        if (foe.Wid > widest) widest = foe.Wid;
+                        if (swings > swing) swing = swings;
+                    }
                     if (wait) return;
                     double fFront = uf + foe.Len / 2;
                     double fRear = uf - foe.Len / 2;
-                    if (fRear > cz.FoeOut) return;
+                    if (fRear > foeOut) return;
                     bool inZone = fFront > cz.FoeIn;
                     if (!foe.Crashed && foe.Junc.Run && IsBully(foe) && fFront > -4) scareSeen = true;
                     if (foe.Crashed)
@@ -1655,7 +1667,7 @@ namespace Traffic.Sim
                     double fvc = Math.Min(foeConn.SpeedLimit * foe.Drv.Speed, ConnSpeed(foeConn, fd));
                     // When will the other car be clear? Allow for it not speeding up at all: it may
                     // be held back by something this driver cannot see.
-                    double fOut = Math.Max(DriverModel.TravelTime(cz.FoeOut - fRear, foe.V, fd.A, fvc), (cz.FoeOut - fRear) / Math.Max(foe.V, 2));
+                    double fOut = Math.Max(DriverModel.TravelTime(foeOut - fRear, foe.V, fd.A, fvc), (foeOut - fRear) / Math.Max(foe.V, 2));
                     if (inZone)
                     {
                         if (tIn - margin * 0.5 < fOut)
@@ -1705,7 +1717,10 @@ namespace Traffic.Sim
                     // as it was. And only at an intersection with a light or signs. Where roads merge or part, and on
                     // the way in to a roundabout, the two ways run side by side for a long way before they meet: a
                     // truck held back there stood at the mouth of the merge, not up at the point of it, and was run into.
-                    double roomy = (car.Wid > WideFrom ? car.Wid - CarWide : 0) + (widest > BigFrom ? widest - CarWide : 0);
+                    // (A wide vehicle leaves that much more for anything wider than a car: a bus waiting was still passed
+                    // by delivery trucks at 0.7 m. And everybody leaves room for the middle of a long vehicle coming
+                    // round a turn inside its line.)
+                    double roomy = (car.Wid > WideFrom ? car.Wid - CarWide : 0) + (widest > BigFrom || (car.Wid > WideFrom && widest > CarWide) ? widest - CarWide : 0) + swing;
                     double holdAt = dIn - 1.0;
                     if (roomy > 0.05 && cz.SIn - 1.0 > HoldInside && World.Nodes[conn.Node].Controlled)
                     {
@@ -1862,6 +1877,28 @@ namespace Traffic.Sim
                 }
             }
             return ok && ExitHasSpace(car, conn);
+        }
+
+        /// <summary>The length of the one rigid piece of a vehicle that matters in a turn: the trailer of a semi, the whole of anything else.</summary>
+        private static double LongPart(Car car)
+        {
+            return car.Vehicle.Trailer > 0 ? car.Vehicle.Trailer : car.Len;
+        }
+
+        /// <summary>
+        /// How far the middle of a long vehicle lies inside the line it is counted on, on a way
+        /// through an intersection: it is posed along the line from its tail to its nose (see
+        /// VehicleSpec), which on a turn of radius r is a chord, and the middle of a chord of
+        /// length l is l squared over 8 r inside the curve. Nothing for a vehicle of 6 m or less,
+        /// which is posed on the line itself, or on a way straight through.
+        /// </summary>
+        private double Swing(Car car, Lane conn)
+        {
+            double length = LongPart(car);
+            if (length <= 6) return 0;
+            double r = minRad[conn.Id];
+            if (double.IsInfinity(r) || double.IsNaN(r) || r > 150) return 0;
+            return Math.Min(1.5, length * length / (8 * Math.Max(r, 4)));
         }
 
         /// <summary>The width of a car, meters: what the places to wait in an intersection were measured for.</summary>
