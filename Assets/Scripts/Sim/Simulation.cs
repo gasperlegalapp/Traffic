@@ -1293,6 +1293,13 @@ namespace Traffic.Sim
                     if (car.V < 0.5 && room < 2) car.HoldFor += Dt;
                 }
             }
+            // Still moving over with a stop line ahead: no faster than has the move finished by the line. (This is what
+            // holds it; the room looked for before starting, and the quicker move, only keep it from having to brake much.)
+            if (car.ChangingLanes && lane.Kind == LaneKind.Road && lane.Connectors != null && World.Nodes[lane.Node].Controlled)
+            {
+                double left = car.LcDur - car.LcT;
+                if (left > Dt) Use(Math.Max(2 * (lane.Length - car.S - half - 0.5 - car.V * left) / (left * left), -4), Binding.End);
+            }
             double jsDist;
             Binding jsKind;
             scareSeen = false;
@@ -2044,6 +2051,15 @@ namespace Traffic.Sim
             foreach (int p in lane.Preds) LookBack(p, ahead + lane.Length, self, further - 1, ref best);
         }
 
+        /// <summary>
+        /// The quickest a lane change is made so as to be over by a stop line, seconds (for a car; a
+        /// bigger vehicle takes its own multiple of it). A driver's own time is 2 to 3.6 s, which at
+        /// 40 mph is 32 to 58 m of road, and a change may start 20 m from the line.
+        /// </summary>
+        private const double QuickLc = 1.5;
+        /// <summary>The braking, m/s², a driver will use to have a lane change over by the stop line.</summary>
+        private const double LcEase = 2.5;
+
         private static readonly int[] Sides = { -1, 1 };
         /// <summary>How long a driver waits behind someone slower for them to move over, before going round on the right. Seconds.</summary>
         private const double PassingPatience = 3;
@@ -2179,6 +2195,17 @@ namespace Traffic.Sim
                     Target tgt;
                     if (!TargetLane(car, side, out tgt)) continue;
                     Lane t = tgt.Lane;
+                    // Not where the move could not be finished by the stop line ahead. A lane change was carried on
+                    // through the intersection, and a car a meter and more off its line there is where nobody waiting
+                    // to turn across it expects it (twenty to fifty an hour in a town, at speed). A move the driver
+                    // has to make may be made in a hurry, braking a little; one that is only for a better lane is not
+                    // begun unless there is room for all of it at this speed.
+                    if (!blocked && t.Connectors != null && World.Nodes[t.Node].Controlled)
+                    {
+                        double room = t.Length - tgt.S - half;
+                        double quick = Math.Min(d.LcTime, QuickLc * car.Vehicle.LaneChange);
+                        if (room < (side == need ? car.V * quick - 0.5 * LcEase * quick * quick + 1 : car.V * d.LcTime + 2)) continue;
+                    }
                     // Not into the left-turn lane beside somebody who is coming along the middle of the road into it.
                     if (t.Slot < 0 && lane.Middle && midCars.Count > 0 && MiddleBusy(lane, car.S - 16, car.S + 25, car)) continue;
                     // Nor in beside somebody who is still pulling over out of that lane into the middle.
@@ -2283,6 +2310,13 @@ namespace Traffic.Sim
             car.LcFrom = car.Lat;
             car.LcT = 0;
             car.LcDur = d.LcTime;
+            // With a stop line coming up, the move is made as quickly as it takes to be over by the line, down to a hurried one.
+            if (t.Connectors != null && World.Nodes[t.Node].Controlled)
+            {
+                double room = t.Length - s - car.Len / 2 - 1;
+                double quick = Math.Min(d.LcTime, QuickLc * car.Vehicle.LaneChange);
+                car.LcDur = Math.Max(quick, Math.Min(d.LcTime, room / Math.Max(car.V, 1)));
+            }
             car.LcCooldownUntil = Time + d.LcCooldown;
             car.WantSide = 0;
             car.Urgency = 0;
