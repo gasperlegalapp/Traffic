@@ -108,6 +108,85 @@ namespace Traffic.Tests
             Assert.Greater(right.Middle, 0.15);
         }
 
+        /// <summary>
+        /// Two vehicles sent into left turns facing each other, where two avenues of one lane each way cross at a
+        /// light: the least there ever was between them. Their ways do not cross, so neither waits for the other.
+        /// </summary>
+        private static double PassTurningLeft(VehicleKind one, VehicleKind other, double behind, out int crashes)
+        {
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(new Vec(-200, 0), new Vec(200, 0), RoadType.ById("a2"), true));
+            Assert.IsNull(map.TryAdd(new Vec(0, -200), new Vec(0, 200), RoadType.ById("a2"), true));
+            World world = map.ToWorld();
+            var sim = new Simulation(world, 1) { ArrivalsPerMinute = 0 };
+            int node = -1;
+            foreach (Node n in world.Nodes) if (n.Controlled) node = n.Id;
+            Lane east = null, west = null;
+            foreach (Lane l in world.Lanes)
+            {
+                if (l.Kind != LaneKind.Road || l.Connectors == null || l.Node != node || l.ConnectorFor(Turn.Left) < 0) continue;
+                double heading = Math.Cos(l.Path.At(l.Length).H);
+                if (heading > 0.9) east = l;
+                if (heading < -0.9) west = l;
+            }
+            Assert.IsNotNull(east);
+            Assert.IsNotNull(west);
+            // Their light has been green for as long as anybody remembers.
+            Junction light = sim.Junctions[node];
+            int green = -1;
+            for (int p = 0; p < light.PhaseCount && green < 0; p++)
+            {
+                light.SetPhase(p, -300 + p);
+                if (light.State(east.Arm, Turn.Left) == SignalLight.Green) green = p;
+            }
+            Assert.GreaterOrEqual(green, 0);
+            light.SetPhase(green, -100);
+            Car a = sim.AddCar(east.Id, east.Length - 25, 5, DriverParams.Normal, Turn.Left, one);
+            Car b = sim.AddCar(west.Id, west.Length - 25 - behind, 5, DriverParams.Normal, Turn.Left, other);
+            double least = double.MaxValue;
+            for (int step = 0; step < 30 * 40 && sim.Cars.Contains(a) && sim.Cars.Contains(b); step++)
+            {
+                sim.Step();
+                foreach (WaitingRoomTests.Box x in WaitingRoomTests.Boxes(a))
+                    foreach (WaitingRoomTests.Box y in WaitingRoomTests.Boxes(b)) least = Math.Min(least, WaitingRoomTests.Gap(x, y));
+            }
+            crashes = sim.Crashes;
+            return least;
+        }
+
+        [Test]
+        public void TwoLongVehiclesTurningLeftPastEachOtherDoNotSwingWideIntoEachOther()
+        {
+            // The outside of each one's turn is the other's. With both swinging wide two buses passed with a third of a
+            // meter between them, where they had had two thirds before long vehicles swung wide at all. The player
+            // asked for it to be fixed: each holds its swing in while the other comes by.
+            var kinds = new[] { VehicleKind.SchoolBus, VehicleKind.BoxTruck, VehicleKind.Semi };
+            double least = double.MaxValue;
+            string worst = "";
+            foreach (VehicleKind one in kinds)
+                foreach (VehicleKind other in kinds)
+                    for (double behind = -6; behind <= 6; behind += 2)
+                    {
+                        int crashes;
+                        double gap = PassTurningLeft(one, other, behind, out crashes);
+                        Assert.AreEqual(0, crashes);
+                        if (gap >= least) continue;
+                        least = gap;
+                        worst = one + " and " + other + ", one " + behind + " m behind the other";
+                    }
+            TestContext.WriteLine("ACC long vehicles turning left past each other: the least between them " + least.ToString("0.00") + " m (" + worst + ")");
+            Assert.Greater(least, 0.6, worst);
+            // A truck or a car on the facing turn is given room as well.
+            foreach (VehicleKind small in new[] { VehicleKind.Truck, VehicleKind.Car })
+                for (double behind = -6; behind <= 6; behind += 2)
+                {
+                    int crashes;
+                    double gap = PassTurningLeft(VehicleKind.SchoolBus, small, behind, out crashes);
+                    Assert.AreEqual(0, crashes);
+                    Assert.Greater(gap, 0.6, "a bus and a " + small + ", one " + behind + " m behind the other");
+                }
+        }
+
         [Test]
         public void ASemiSwingsWideWithItsTractorAndTrailerStillJoined()
         {

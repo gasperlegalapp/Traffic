@@ -15,13 +15,13 @@ namespace Traffic.Tests
     /// </summary>
     public class WaitingRoomTests
     {
-        private struct Box
+        internal struct Box
         {
             public double X, Y, H, HalfLen, HalfWid;
         }
 
         /// <summary>A vehicle as it really is, in one piece, or two for a tractor and its trailer.</summary>
-        private static List<Box> Boxes(Car c)
+        internal static List<Box> Boxes(Car c)
         {
             var list = new List<Box>();
             if (c.Vehicle.Trailer <= 0) list.Add(new Box { X = c.X, Y = c.Y, H = c.H, HalfLen = c.Len / 2, HalfWid = c.Wid / 2 });
@@ -40,7 +40,7 @@ namespace Traffic.Tests
         }
 
         /// <summary>The gap between two boxes: the widest there is along any of their four axes (a little under the truth when they are corner to corner).</summary>
-        private static double Gap(Box a, Box b)
+        internal static double Gap(Box a, Box b)
         {
             double best = double.NegativeInfinity;
             for (int n = 0; n < 4; n++)

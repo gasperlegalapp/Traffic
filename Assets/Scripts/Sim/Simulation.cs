@@ -980,6 +980,7 @@ namespace Traffic.Sim
                 double h = Math.Atan2(nose.Y - tail.Y, nose.X - tail.X);
                 double wideX = p.X - (nose.X + tail.X) / 2, wideY = p.Y - (nose.Y + tail.Y) / 2;
                 Outward(h, ref wideX, ref wideY);
+                if (car.Vehicle.Trailer <= 0) HoldIn(car, p, h, ref wideX, ref wideY);
                 if (car.Vehicle.Trailer > 0)
                 {
                     // With a trailer, the place where the two are joined is on the path as well: the tractor lies
@@ -993,6 +994,7 @@ namespace Traffic.Sim
                     wideX = mid.X - (hitch.X + tail.X) / 2;
                     wideY = mid.Y - (hitch.Y + tail.Y) / 2;
                     Outward(car.TowH, ref wideX, ref wideY);
+                    HoldIn(car, p, h, ref wideX, ref wideY);
                     car.CabH = Math.Atan2(nose.Y - hitch.Y, nose.X - hitch.X);
                     car.CabX = (nose.X + hitch.X) / 2 + wideX + Math.Sin(car.CabH) * side;
                     car.CabY = (nose.Y + hitch.Y) / 2 + wideY - Math.Cos(car.CabH) * side;
@@ -1029,6 +1031,117 @@ namespace Traffic.Sim
             double share = toRight ? SwingWide : 0;
             x *= share;
             y *= share;
+        }
+
+        /// <summary>A way through a junction that passes close beside another without crossing it, so that nobody on either waits for the other.</summary>
+        private struct Beside
+        {
+            public int Lane;
+            /// <summary>How far apart the two lines are where they are nearest.</summary>
+            public double Dist;
+        }
+
+        private readonly Dictionary<int, List<Beside>> besides = new Dictionary<int, List<Beside>>();
+
+        /// <summary>Two ways through a junction whose lines pass this close and never cross are beside each other.</summary>
+        private const double BesideWithin = 4.5;
+        /// <summary>What a long vehicle swinging wide leaves between itself and whoever is coming by on the outside of its turn.</summary>
+        private const double SwingClear = 0.8;
+
+        /// <summary>
+        /// The ways through a junction that pass close beside this one and never cross it:
+        /// two left turns facing each other across a small intersection, above all, whose
+        /// lines pass 3.3 m apart where two avenues of one lane each way cross. Worked out
+        /// the first time a long vehicle turns on this one, and kept.
+        /// </summary>
+        private List<Beside> BesideWays(Lane conn)
+        {
+            List<Beside> list;
+            if (besides.TryGetValue(conn.Id, out list)) return list;
+            list = new List<Beside>();
+            besides[conn.Id] = list;
+            const double step = 0.25;
+            int n = (int)(conn.Length / step) + 1;
+            var mine = new PathPose[n + 1];
+            double loX = double.MaxValue, loY = double.MaxValue, hiX = double.MinValue, hiY = double.MinValue;
+            for (int i = 0; i <= n; i++)
+            {
+                mine[i] = conn.Path.At(Math.Min(conn.Length, i * step));
+                loX = Math.Min(loX, mine[i].X); hiX = Math.Max(hiX, mine[i].X);
+                loY = Math.Min(loY, mine[i].Y); hiY = Math.Max(hiY, mine[i].Y);
+            }
+            foreach (Lane other in Lanes)
+            {
+                if (other.Kind != LaneKind.Connector || other.Node != conn.Node || other.Id == conn.Id) continue;
+                if (other.From == conn.From || other.Next == conn.Next || conn.ConflictWith(other.Id) != null) continue;
+                double best = double.MaxValue;
+                for (double t = 0; t <= other.Length; t += step)
+                {
+                    PathPose q = other.Path.At(t);
+                    if (q.X < loX - BesideWithin || q.X > hiX + BesideWithin || q.Y < loY - BesideWithin || q.Y > hiY + BesideWithin) continue;
+                    for (int i = 0; i <= n; i++)
+                    {
+                        double d = (q.X - mine[i].X) * (q.X - mine[i].X) + (q.Y - mine[i].Y) * (q.Y - mine[i].Y);
+                        if (d < best) best = d;
+                    }
+                }
+                if (best < BesideWithin * BesideWithin) list.Add(new Beside { Lane = other.Id, Dist = Math.Sqrt(best) });
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// A long vehicle does not swing wide into somebody coming by on the outside of its
+        /// turn. Two left turns facing each other across a small intersection do not cross, so
+        /// neither waits for the other, and each one's outside is the other's: two buses that
+        /// both swung wide there passed with a third of a meter between them, where they had
+        /// had two thirds. So what it is moved out by is held to what leaves room (SwingClear)
+        /// for whoever is on a way that passes close beside its own, on its right; two long
+        /// vehicles share that room. It is held in by degrees as the other comes near, not at
+        /// a stroke, and let out again as it goes.
+        /// </summary>
+        private void HoldIn(Car car, PathPose at, double heading, ref double x, ref double y)
+        {
+            double wide = Math.Sqrt(x * x + y * y);
+            if (wide < 0.03) return;
+            Lane lane = Lanes[car.Lane];
+            Lane conn = lane.Kind == LaneKind.Connector ? lane
+                : car.PrevLane >= 0 && Lanes[car.PrevLane].Kind == LaneKind.Connector && car.S < car.Len ? Lanes[car.PrevLane] : null;
+            if (conn == null) return;
+            List<Beside> ways = BesideWays(conn);
+            if (ways.Count == 0) return;
+            double room = wide;
+            foreach (Beside way in ways)
+            {
+                Lane other = Lanes[way.Lane];
+                for (int part = 0; part < 3; part++)
+                {
+                    // Whoever is on that way, about to set out on it, or only just off the end of it.
+                    int id = part == 0 ? other.Id : part == 1 ? other.From : other.Next;
+                    if (id < 0) continue;
+                    foreach (Entry e in laneCars[id])
+                    {
+                        Car c = e.Car;
+                        if (e.Ghost || c == car || c.Lane != id || c.Crashed) continue;
+                        if (part == 1 && (c.S + c.Len / 2 < Lanes[id].Length - 3 || Lanes[id].ConnectorFor(c.Turn) != other.Id)) continue;
+                        if (part == 2 && (c.PrevLane != other.Id || c.S > c.Len)) continue;
+                        double dx = c.X - at.X, dy = c.Y - at.Y;
+                        // On the outside of the turn, which is this vehicle's right.
+                        if (Math.Cos(heading) * dy - Math.Sin(heading) * dx > 0) continue;
+                        // A long vehicle on a left turn of its own swings wide too, and the two share the room. Anything
+                        // shorter is set down on its middle, and round a turn its corners stand out past its line.
+                        bool turnsLeft = other.Turn == Turn.Left || other.Turn == Turn.UTurn;
+                        double free = way.Dist - SwingClear - car.Wid / 2 - c.Wid / 2;
+                        if (c.Len > 6) free /= turnsLeft ? 2 : 1;
+                        else if (other.Turn != Turn.Straight) free -= c.Len * c.Len / (8 * Math.Max(minRad[other.Id], 4));
+                        double far = Math.Sqrt(dx * dx + dy * dy) - 6 - (car.Len + c.Len) / 2;
+                        room = Math.Min(room, Math.Max(0, free) + Math.Max(0, far) * 0.05);
+                    }
+                }
+            }
+            if (room >= wide) return;
+            x *= room / wide;
+            y *= room / wide;
         }
 
         /// <summary>The place on a car's way a given distance ahead of its middle, or behind it (as far back as the lane it has just left).</summary>
