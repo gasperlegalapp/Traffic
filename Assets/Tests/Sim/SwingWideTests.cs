@@ -108,6 +108,96 @@ namespace Traffic.Tests
             Assert.Greater(right.Middle, 0.15);
         }
 
+        [Test]
+        public void ADeliveryTruckKeepsItsEndsOnItsLineOnARightTurn()
+        {
+            // A delivery truck is short enough to be set down on its middle, and was: round a tight right turn that put
+            // its front corner half a meter out past its line, over toward the middle of the street it was turning
+            // into, where whoever is coming out of that street is. On a right turn it now lies from tail to nose, like
+            // a long vehicle, and on a left turn it is as it was. A car is as it was on both.
+            Seen right = Drive(VehicleKind.Truck, Turn.Right);
+            Seen left = Drive(VehicleKind.Truck, Turn.Left);
+            Seen car = Drive(VehicleKind.Car, Turn.Right);
+            TestContext.WriteLine("ACC truck on a right turn: its middle " + right.Middle.ToString("0.00") + " m inside its line and its nose " + right.Nose.ToString("0.00")
+                + " m off it; on a left turn its middle " + left.Middle.ToString("0.00") + " m off its line; a car on a right turn " + car.Middle.ToString("0.00") + " m");
+            Assert.Less(right.OnTheStraight, 0.005);
+            Assert.Greater(right.Middle, 0.15, "the truck's middle does not cut in toward the curb");
+            Assert.Less(right.Nose, 0.1, "the truck's nose is off its line on a right turn");
+            Assert.Less(left.Middle, 0.005, "the truck is not on its middle on a left turn");
+            Assert.Less(car.Middle, 0.005, "a car is not on its middle on a right turn");
+        }
+
+        /// <summary>
+        /// A truck finishing a right turn off an avenue into a street, as something long sets out of that street on a
+        /// left turn, in the lane beside the one the truck is coming into: the least there ever was between them.
+        /// </summary>
+        private static double PassTurningIn(VehicleKind longOne, double truckBack, double longBack, out int crashes)
+        {
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(new Vec(-200, 0), new Vec(200, 0), RoadType.ById("a4t"), true));
+            Assert.IsNull(map.TryAdd(new Vec(0, -200), new Vec(0, 200), RoadType.ById("s2"), true));
+            World world = map.ToWorld();
+            var sim = new Simulation(world, 1) { ArrivalsPerMinute = 0 };
+            int node = -1;
+            foreach (Node n in world.Nodes) if (n.Controlled) node = n.Id;
+            Lane south = null, west = null;
+            foreach (Lane l in world.Lanes)
+            {
+                if (l.Kind != LaneKind.Road || l.Connectors == null || l.Node != node) continue;
+                PathPose end = l.Path.At(l.Length);
+                // Out of the street from the north, to turn left; and along the avenue from the east in its outside lane, to turn right into the street.
+                if (Math.Sin(end.H) < -0.9 && l.ConnectorFor(Turn.Left) >= 0) south = l;
+                if (Math.Cos(end.H) < -0.9 && l.ConnectorFor(Turn.Right) >= 0 && (west == null || end.Y > west.Path.At(west.Length).Y)) west = l;
+            }
+            Assert.IsNotNull(south);
+            Assert.IsNotNull(west);
+            // The street has the green, and keeps it: the truck turns right on red, after its stop.
+            Junction light = sim.Junctions[node];
+            int green = -1;
+            for (int p = 0; p < light.PhaseCount && green < 0; p++)
+            {
+                light.SetPhase(p, -300 + p);
+                if (light.State(south.Arm, Turn.Left) == SignalLight.Green) green = p;
+            }
+            Assert.GreaterOrEqual(green, 0);
+            light.SetPhase(green, -100);
+            light.Hold = true;
+            VehicleSpec spec = VehicleSpec.Of(longOne);
+            Car big = sim.AddCar(south.Id, south.Length - spec.Len / 2 - longBack, 3, DriverParams.Normal, Turn.Left, longOne);
+            Car truck = sim.AddCar(west.Id, west.Length - 2.5 - truckBack, 3, DriverParams.Normal, Turn.Right, VehicleKind.Truck);
+            double least = double.MaxValue;
+            for (int step = 0; step < 30 * 40 && sim.Cars.Contains(big) && sim.Cars.Contains(truck); step++)
+            {
+                sim.Step();
+                foreach (WaitingRoomTests.Box x in WaitingRoomTests.Boxes(big))
+                    foreach (WaitingRoomTests.Box y in WaitingRoomTests.Boxes(truck)) least = Math.Min(least, WaitingRoomTests.Gap(x, y));
+            }
+            crashes = sim.Crashes;
+            return least;
+        }
+
+        [Test]
+        public void ATruckTurningRightIntoAStreetKeepsClearOfSomethingLongSettingOutOfIt()
+        {
+            // The player asked for it to be fixed: a truck finishing its right turn passed the trailer of a semi that was
+            // setting out on a left turn from the lane beside, with half a meter between them.
+            double least = double.MaxValue;
+            string worst = "";
+            foreach (VehicleKind kind in new[] { VehicleKind.Semi, VehicleKind.SchoolBus, VehicleKind.BoxTruck })
+                for (double truckBack = 0; truckBack <= 12; truckBack += 2)
+                    for (double longBack = 0; longBack <= 16; longBack += 2)
+                    {
+                        int crashes;
+                        double gap = PassTurningIn(kind, truckBack, longBack, out crashes);
+                        Assert.AreEqual(0, crashes);
+                        if (gap >= least) continue;
+                        least = gap;
+                        worst = "a " + kind + " " + longBack + " m back and the truck " + truckBack + " m back";
+                    }
+            TestContext.WriteLine("ACC truck turning right into a street past something long setting out of it: the least between them " + least.ToString("0.00") + " m (" + worst + ")");
+            Assert.Greater(least, 0.75, worst);
+        }
+
         /// <summary>
         /// Two vehicles sent into left turns facing each other, where two avenues of one lane each way cross at a
         /// light: the least there ever was between them. Their ways do not cross, so neither waits for the other.

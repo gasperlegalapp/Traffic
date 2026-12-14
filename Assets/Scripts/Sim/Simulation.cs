@@ -1006,10 +1006,41 @@ namespace Traffic.Sim
                 car.H = h;
                 return;
             }
+            if (car.Wid > WideFrom)
+            {
+                // A delivery truck is short enough to be set down on its middle, heading as its path does there. But
+                // round a tight turn to the right that puts its corners out past its line by half a meter, the front
+                // one over toward the middle of the street it is turning into, and it has less room in its lane than a
+                // car to begin with: one finishing a right turn passed the trailer of a semi setting out the other way
+                // with half a meter between them. So on a turn to the right it lies along the line from its tail to its
+                // nose, as a long vehicle does: its ends on its path and its middle toward the curb, where nobody is.
+                // A turn to the left, and a straight road, are as they were.
+                Lane lane = Lanes[car.Lane];
+                double half = car.Len / 2;
+                if (minRad[car.Lane] < BendsBelow || car.S < half || car.S > lane.Length - half)
+                {
+                    PathPose nose = AlongRoute(car, half);
+                    PathPose tail = AlongRoute(car, -half);
+                    double h = Math.Atan2(nose.Y - tail.Y, nose.X - tail.X);
+                    double mx = (nose.X + tail.X) / 2, my = (nose.Y + tail.Y) / 2;
+                    if (Math.Cos(h) * (p.Y - my) - Math.Sin(h) * (p.X - mx) > TurnsRight)
+                    {
+                        car.X = mx + Math.Sin(h) * side;
+                        car.Y = my - Math.Cos(h) * side;
+                        car.H = h;
+                        return;
+                    }
+                }
+            }
             car.X = p.X + Math.Sin(p.H) * side;
             car.Y = p.Y - Math.Cos(p.H) * side;
             car.H = p.H;
         }
+
+        /// <summary>A lane whose tightest turn is wider than this is as good as straight, for where to set a vehicle down.</summary>
+        private const double BendsBelow = 300;
+        /// <summary>How far a path has to lie to the left of the line between a vehicle's ends to count as turning right.</summary>
+        private const double TurnsRight = 0.002;
 
         /// <summary>
         /// How much of the way back out to its path a long vehicle is moved in a turn to the left.
