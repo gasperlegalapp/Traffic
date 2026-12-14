@@ -1,0 +1,132 @@
+using System;
+using NUnit.Framework;
+using Traffic.Sim;
+using Traffic.Ui;
+
+namespace Traffic.Tests
+{
+    /// <summary>The tools in a ring at the pointer, and what they save over going down to the toolbar.</summary>
+    public class WheelTests
+    {
+        private static Vec P(double x, double y)
+        {
+            return new Vec(x, y);
+        }
+
+        [Test]
+        public void EveryWayOutFromTheMiddlePicksTheToolThatLiesThatWay()
+        {
+            var wheel = new Wheel();
+            wheel.OpenAt(800, 400, Audit.ScreenW, 700);
+            for (int i = 0; i < Wheel.Ring.Length; i++)
+            {
+                WheelItem at = wheel.Place(i);
+                double cx = at.X + at.W / 2, cy = at.Y + at.H / 2;
+                // On the button, only halfway out to it, and a little past it: all the same tool.
+                foreach (double f in new[] { 1.0, 0.55, 1.3 })
+                {
+                    WheelItem hit = wheel.ItemAt(wheel.X + (cx - wheel.X) * f, wheel.Y + (cy - wheel.Y) * f);
+                    Assert.AreEqual(Wheel.Ring[i].Kind, hit.Kind, "direction " + i + " at " + f);
+                    Assert.AreEqual(Wheel.Ring[i].Index, hit.Index, "direction " + i + " at " + f);
+                }
+            }
+            // No two buttons overlap, or a name would be drawn over its neighbor.
+            for (int i = 0; i < Wheel.Ring.Length; i++)
+            {
+                WheelItem a = wheel.Place(i), b = wheel.Place((i + 1) % Wheel.Ring.Length);
+                Assert.IsTrue(a.X + a.W <= b.X || b.X + b.W <= a.X || a.Y + a.H <= b.Y || b.Y + b.H <= a.Y, "buttons " + i + " and the next overlap");
+            }
+            // The middle shuts it when there is no road there; far away is the map again.
+            Assert.AreEqual(WheelKind.Shut, wheel.ItemAt(800, 400).Kind);
+            Assert.AreEqual(WheelKind.None, wheel.ItemAt(800 + 400, 400).Kind);
+            Assert.IsFalse(wheel.Contains(800, 400 - 300));
+            wheel.Like = Wheel.Picture(RoadType.ById("a4"));
+            Assert.AreEqual(WheelKind.Like, wheel.ItemAt(805, 396).Kind);
+            wheel.Shut();
+            Assert.IsFalse(wheel.Open);
+            Assert.AreEqual(WheelKind.None, wheel.ItemAt(800, 400).Kind);
+        }
+
+        [Test]
+        public void EveryToolOnTheWheelIsOneThePenHasAndEachIsThereOnce()
+        {
+            var seen = new System.Collections.Generic.HashSet<string>();
+            foreach (WheelItem item in Wheel.Ring)
+            {
+                Assert.IsTrue(seen.Add(item.Kind + " " + item.Index));
+                if (item.Kind == WheelKind.Tool) Assert.IsTrue(item.Index >= 0 && item.Index < Dock.ToolNames.Length);
+                else Assert.IsTrue(item.Index >= 1 && item.Index < Dock.ZoneTitles.Length);
+            }
+            // And every tool on the toolbar has a key to show in its corner.
+            Assert.AreEqual(Dock.ToolNames.Length, Dock.ToolKeys.Length);
+            Assert.AreEqual(Dock.ToolNames.Length, Dock.ToolIcons.Length);
+        }
+
+        [Test]
+        public void OpenedInACornerTheWheelIsStillAllOnTheScreen()
+        {
+            foreach (double[] at in new[] { new[] { 3.0, 3.0 }, new[] { Audit.ScreenW - 2, 4.0 }, new[] { 5.0, Audit.ScreenH }, new[] { Audit.ScreenW, Audit.ScreenH } })
+            {
+                var wheel = new Wheel();
+                wheel.OpenAt(at[0], at[1], Audit.ScreenW, 690);
+                for (int i = 0; i < Wheel.Ring.Length; i++)
+                {
+                    WheelItem b = wheel.Place(i);
+                    Assert.IsTrue(b.X >= 0 && b.X + b.W <= Audit.ScreenW && b.Y >= 0 && b.Y + b.H <= 690, "button " + i + " opened at " + at[0] + ", " + at[1]);
+                }
+            }
+        }
+
+        [Test]
+        public void MoreOfThisTakesUpTheKindOfRoadUnderThePointer()
+        {
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(P(-200, 0), P(200, 0), RoadType.ById("a4"), true));
+            Assert.IsNull(map.TryAdd(P(0, -200), P(0, 200), RoadType.ById("s1"), true));
+            var pen = new RoadPen { Map = map, Type = RoadType.ById("s2"), Tool = RoadPen.Bulldoze };
+            pen.Hover(P(120, 2), 0.4);
+            // Nothing on open ground.
+            Assert.IsNull(pen.KindAt(P(120, 120)));
+            Assert.IsFalse(pen.TakeKind(P(120, 120)));
+            Assert.AreEqual(RoadPen.Bulldoze, pen.Tool);
+            // On the avenue: the road tool, with the avenue in hand, and nothing on the map has changed.
+            string before = map.Serialize();
+            Assert.AreEqual("a4", pen.KindAt(P(120, 2)).Id);
+            Assert.IsTrue(pen.TakeKind(P(120, 2)));
+            Assert.AreEqual(RoadPen.Road, pen.Tool);
+            Assert.AreEqual("a4", pen.Type.Id);
+            Assert.AreEqual(before, map.Serialize());
+            // And a road drawn next is one of those.
+            pen.Limited = false;
+            string refused;
+            pen.Hover(P(-200, 150), 0.4);
+            pen.Click(P(-200, 150), out refused);
+            pen.Hover(P(-60, 150), 0.4);
+            Assert.IsTrue(pen.Click(P(-60, 150), out refused), refused);
+            Assert.AreEqual("a4", map.Segments[map.Segments.Count - 1].Type.Id);
+            // From the one-way street it takes that instead, and leaves the roundabout shape, which has no kind.
+            pen.Shape = RoadPen.Roundabout;
+            Assert.IsTrue(pen.TakeKind(P(1, 120)));
+            Assert.AreEqual("s1", pen.Type.Id);
+            Assert.AreEqual(RoadPen.Straight, pen.Shape);
+        }
+
+        [Test]
+        public void TheWheelAndTheKeysAreLessWorkThanTheToolbar()
+        {
+            foreach (Job job in Audit.Jobs())
+            {
+                Assert.Greater(job.Bar.Travel, 300, job.Name);
+                // The keys never move the pointer, and there is now a key for every one of these.
+                Assert.IsNotNull(job.KeysNow, job.Name);
+                Assert.Less(job.KeysNow.Seconds, job.Bar.Seconds, job.Name);
+                Assert.Less(job.KeysNow.Travel, 1, job.Name);
+                if (job.Wheel == null) continue;
+                // The wheel costs a click more for each change of tool and saves most of the trip.
+                Assert.Less(job.Wheel.Travel, job.Bar.Travel * 0.45, job.Name);
+                Assert.Less(job.Wheel.Seconds, job.Bar.Seconds, job.Name);
+                Assert.LessOrEqual(job.Wheel.Clicks, job.Bar.Clicks * 2, job.Name);
+            }
+        }
+    }
+}
