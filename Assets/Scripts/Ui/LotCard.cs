@@ -41,6 +41,43 @@ namespace Traffic.Ui
             new[] { "Sheds and workshops", "Works", "Plants with chimneys" },
         };
 
+        /// <summary>
+        /// What each building is called, under its picture: by zone and squares across (Lot.Shelf),
+        /// then in the order the models come in (Footprints). The kits' own buildings have only
+        /// letters for names, so these were given from what each looks like; those made in code
+        /// are called what they were made as. The player asked for "names under the building
+        /// pictures". Kept to a dozen letters, which is what fits under a picture.
+        /// </summary>
+        public static readonly string[][] Names =
+        {
+            // Homes, one square across.
+            new[] { "Gabled house", "Tall house", "Porch house", "Cottage", "Bungalow", "Solar house", "Town villa", "Loft house", "Modern house", "Solar cabin", "Town houses", "Cottage row", "Walk-up", "Small tower" },
+            // Two squares.
+            new[] { "Large house", "Family home", "Split-level", "Villa", "Terrace", "Apartments", "Court flats", "Mid-rise", "Twin blocks" },
+            // Three squares.
+            new[] { "Garden block", "City block", "Condo tower", "Slab tower", "Twin towers", "Tiered flats" },
+            // Shops and offices, one square across.
+            new[] { "Corner block", "Plain block", "Shop", "Roof terrace", "Awning block", "Tall shops", "Tall offices", "Gas station", "Diner", "Cafe", "Burger bar", "Corner store" },
+            // Two squares.
+            new[] { "Shop pair", "Long block", "Big block", "Gas station", "Restaurant", "Strip mall", "Office block", "Hotel" },
+            // Three squares.
+            new[] { "Low offices", "Glass tower", "Blue tower", "Crown tower", "Slim tower", "Grey tower", "Office park", "Head office", "Supermarket", "Retail park" },
+            // Industry, one square across.
+            new[] { "Shed", "Storage shed", "Hangar", "Sawtooth", "Works block", "Tall works", "Car repair", "Machine shop", "Small works" },
+            // Two squares.
+            new[] { "Mill", "Workshop", "Loading shed", "Boiler works", "Foundry", "Assembly", "Plant block", "Warehouse", "Fuel depot" },
+            // Three squares.
+            new[] { "Stack works", "Power plant", "Workshops", "Tank works", "Factory block", "Refinery", "Car factory", "Heavy works", "Freight hub" },
+        };
+
+        /// <summary>What one building of a zone and size is called, or nothing where it has no name.</summary>
+        public static string NameOf(ZoneKind kind, int size, int model)
+        {
+            if (kind == ZoneKind.None) return "";
+            string[] names = Names[Lot.Shelf(kind, size)];
+            return model >= 0 && model < names.Length ? names[model] : "";
+        }
+
         private struct Tile
         {
             public int Model;
@@ -58,6 +95,8 @@ namespace Traffic.Ui
         private double x, y, high, buttonsTop;
         private const int Columns = 6, Dots = 96;
         private const double TileW = 60, Gap = 6, Pad = 12, ButtonH = 36;
+        /// <summary>The room under each picture for its name.</summary>
+        private const double NameH = 13;
         public const double Wide = 2 * Pad + Columns * TileW + (Columns - 1) * Gap;
 
         /// <summary>Place the card beside the lot on the screen: to its right, or to its left where there is no room, so that the building stays in view.</summary>
@@ -78,10 +117,10 @@ namespace Traffic.Ui
                         headings.Add(new Heading { Text = LevelNames[(int)Kind][level], Y = at });
                         at += 20;
                     }
-                    tiles.Add(new Tile { Model = m, X = Pad + (n % Columns) * (TileW + Gap), Y = at + (n / Columns) * (TileW + Gap) });
+                    tiles.Add(new Tile { Model = m, X = Pad + (n % Columns) * (TileW + Gap), Y = at + (n / Columns) * (TileW + NameH + Gap) });
                     n++;
                 }
-                if (n > 0) at += ((n + Columns - 1) / Columns) * (TileW + Gap) + 4;
+                if (n > 0) at += ((n + Columns - 1) / Columns) * (TileW + NameH + Gap) + 4;
             }
             buttonsTop = at + 36;
             high = buttonsTop + ButtonH + 10;
@@ -103,7 +142,7 @@ namespace Traffic.Ui
         {
             if (!Contains(px, py)) return None;
             foreach (Tile t in tiles)
-                if (px >= x + t.X && px < x + t.X + TileW && py >= y + t.Y && py < y + t.Y + TileW) return t.Model;
+                if (px >= x + t.X && px < x + t.X + TileW && py >= y + t.Y && py < y + t.Y + TileW + NameH) return t.Model;
             if (py >= y + buttonsTop && py < y + buttonsTop + ButtonH)
             {
                 if (px >= x + Pad && px < x + Pad + HalfW) return Auto;
@@ -134,10 +173,12 @@ namespace Traffic.Ui
                 if (make != null) s.Picture("lot/" + (int)kind + "/" + size + "/" + model + "/" + roof, Dots, () => make(kind, size, model, roof, Dots), tx + 3, ty + 3, TileW - 6);
                 else s.Text((t.Model + 1).ToString(), tx, ty, TileW, TileW, 16, true, 1, Dock.Light);
                 if (here) s.Stroke(tx, ty, TileW, TileW, 10, 2.5, Dock.Accent);
+                // Its name, under it: a little wider than the picture, since the gap beside it is free.
+                s.Text(NameOf(Kind, Size, t.Model), tx - Gap / 2, ty + TileW, TileW + Gap, NameH, 9, here, 1, here ? Dock.Accent : over == t.Model ? Dock.Light : Dock.Dim);
             }
             string tip = over == Remove ? "Take this lot away: its zoning, its building and its yard."
                 : over == Auto ? (Model < 0 ? "The game chose what stands here." : "Hand the choice back: the game puts its own pick here.")
-                : over >= 0 ? (over == Shown ? "This is what stands here now." : "Click to build this here. It still builds up as the traffic runs.")
+                : over >= 0 ? NameOf(Kind, Size, over) + (over == Shown ? ": this is what stands here now." : ": click to build it here. It still builds up as the traffic runs.")
                 : Model < 0 ? "Click a building to put it on this lot." : "You picked this building. The lot still builds up as the traffic runs.";
             s.Text(tip, x + Pad, y + buttonsTop - 36, Wide - 2 * Pad, 32, 11, false, 3, Dock.Dim);
             s.Fill(x + Pad, y + buttonsTop, HalfW, ButtonH, 11, over == Auto ? Dock.Hover : Dock.Lift);
