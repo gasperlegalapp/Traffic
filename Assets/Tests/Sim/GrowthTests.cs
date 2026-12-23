@@ -17,9 +17,10 @@ namespace Traffic.Tests
         private const double Sq = EditableMap.ZoneSquare;
 
         [Test]
-        public void AHomeWithABuildingPickedForItIsNotBuiltUp()
+        public void AHomeWithABuildingPickedForItStillBuildsUp()
         {
-            // The player picks what stands on a lot; what it would build up into is not what they picked, so it stays.
+            // The player picks what stands on a lot, and the lot goes on building up all the same: "keep growing even
+            // after i pick a building". (At first a picked lot was held as it was picked.)
             EditableMap map;
             ResidentTests.Town(3, out map);
             var kept = new List<long>();
@@ -36,13 +37,19 @@ namespace Traffic.Tests
             var sim = new Simulation(world, 9) { ArrivalsPerMinute = 0, Growth = true };
             sim.Settle();
             for (int i = 0; i < 30 * 60 * 25; i++) sim.Step();
-            int others = 0;
+            int picked = 0, others = 0;
             foreach (Lot lot in world.Lots)
             {
-                if (kept.Contains(EditableMap.ZoneKey(lot.I, lot.J))) Assert.AreEqual(0, lot.Level, "a home whose house was picked grew");
+                if (kept.Contains(EditableMap.ZoneKey(lot.I, lot.J)))
+                {
+                    picked += lot.Level;
+                    // What it has built up into is the game's choice for that level, and stands clear of its parking.
+                    if (lot.Level > 0) Assert.AreEqual(Footprints.Pick(lot.Kind, lot.Size, lot.Level, lot.Seed), lot.ModelAt(lot.Level));
+                }
                 else if (lot.Kind == ZoneKind.Residential) others += lot.Level;
             }
-            Assert.Greater(others, 10, "the homes left to themselves did");
+            Assert.Greater(picked, 2, "the homes whose houses were picked did not build up");
+            Assert.Greater(others, 10);
             Assert.AreEqual(0, sim.Crashes);
         }
 

@@ -321,7 +321,7 @@ namespace Traffic.Tests
         }
 
         [Test]
-        public void TheBuildingOnALotCanBePickedAndStaysAsPicked()
+        public void TheBuildingOnALotCanBePickedAndTheLotStillBuildsUp()
         {
             // The player asked for it: "once it's placed, we can click it and pick from a menu or selection of options
             // that fit that zone and size of zone".
@@ -357,20 +357,33 @@ namespace Traffic.Tests
             Assert.AreEqual(flats, read.Model);
             Assert.AreEqual(2, read.Level);
             Assert.AreEqual(saved, loaded.Serialize());
-            // It stays as picked: zoning more ground leaves it, and it is not built up or down for the player.
+            // Zoning more ground leaves it as picked.
             map.SetZone(-6, 2, 6, 3, ZoneKind.Residential);
             Assert.AreEqual(flats, map.Lots().First(l => l.I == home.I && l.J == home.J).Model);
-            Assert.IsFalse(map.SetLevel(home.I, home.J, 0));
-            Assert.AreEqual(2, map.Lots().First(l => l.I == home.I && l.J == home.J).Level);
             // A house picked for it brings it back down to a house.
-            int house = Enumerable.Range(0, count).First(m => Lot.LevelOf(home.Kind, home.Size, m) == 0);
+            int house = Enumerable.Range(0, count).First(m => Lot.LevelOf(home.Kind, home.Size, m) == 0 && m != Footprints.Pick(home.Kind, home.Size, 0, home.Seed));
+            Assert.IsTrue(map.SetModel(home.I, home.J, house));
+            Lot down = map.Lots().First(l => l.I == home.I && l.J == home.J);
+            Assert.AreEqual(0, down.Level);
+            Assert.IsTrue(down.Picked);
+            // It still builds up as the traffic runs: the player asked for that ("keep growing even after i pick a
+            // building"). What it builds up into is the game's choice, and the house is what it was, not what it is.
+            Assert.IsTrue(map.SetLevel(home.I, home.J, 1));
+            Lot grown = map.Lots().First(l => l.I == home.I && l.J == home.J);
+            Assert.AreEqual(1, grown.Level);
+            Assert.IsFalse(grown.Picked);
+            Assert.AreEqual(Footprints.Pick(home.Kind, home.Size, 1, home.Seed), grown.ModelAt(1));
+            // Saved like that, it reads back built up, not as the house that was picked.
+            Lot back = EditableMap.Parse(map.Serialize()).Lots().First(l => l.I == home.I && l.J == home.J);
+            Assert.AreEqual(1, back.Level);
+            Assert.IsFalse(back.Picked);
+            // Picking the same house again puts the house back; handing the choice back changes what stands only while a pick stands.
+            Assert.IsFalse(map.SetModel(home.I, home.J, -1), "nothing picked stands there now");
             Assert.IsTrue(map.SetModel(home.I, home.J, house));
             Assert.AreEqual(0, map.Lots().First(l => l.I == home.I && l.J == home.J).Level);
-            // Handed back, the game chooses again and may build it up.
             Assert.IsTrue(map.SetModel(home.I, home.J, -1));
             Assert.IsFalse(map.SetModel(home.I, home.J, -1));
             Assert.AreEqual(-1, map.Lots().First(l => l.I == home.I && l.J == home.J).Model);
-            Assert.IsTrue(map.SetLevel(home.I, home.J, 1));
             // Every zone and size has buildings to pick from, at every level.
             foreach (ZoneKind kind in new[] { ZoneKind.Residential, ZoneKind.Commercial, ZoneKind.Industrial })
             {

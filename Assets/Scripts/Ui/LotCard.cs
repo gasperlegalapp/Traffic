@@ -9,9 +9,10 @@ namespace Traffic.Ui
     /// every building that fits the lot's zone and its size, to pick the one that stands there.
     /// The player asked for it: "once it's placed, we can click it and pick from a menu or
     /// selection of options that fit that zone and size of zone". The buildings are set out by
-    /// how built up they are (a house, town houses, flats), and picking one makes the lot that
-    /// and keeps it so; "Let it grow" hands the choice back to the game. Like the toolbar it
-    /// lays itself out and draws onto an ISurface, and has no Unity references.
+    /// how built up they are (a house, town houses, flats), and picking one makes the lot that.
+    /// It still builds up as the traffic runs, and the game chooses what it builds up into;
+    /// "Let the game choose" hands the choice back at once. Like the toolbar it lays itself out
+    /// and draws onto an ISurface, and has no Unity references.
     /// </summary>
     public sealed class LotCard
     {
@@ -21,7 +22,7 @@ namespace Traffic.Ui
         public ZoneKind Kind = ZoneKind.Residential;
         /// <summary>How many squares the lot is across.</summary>
         public int Size = 1;
-        /// <summary>The building picked for the lot, or -1 where the game chooses; and the one standing on it now.</summary>
+        /// <summary>The building the player picked that stands on the lot now, or -1 where the game chose it; and the one standing on it now.</summary>
         public int Model = -1, Shown;
         /// <summary>The color of this lot's roof, where its building is a house from the kit (ArtFile.RoofColors).</summary>
         public int Roof;
@@ -135,12 +136,12 @@ namespace Traffic.Ui
                 if (here) s.Stroke(tx, ty, TileW, TileW, 10, 2.5, Dock.Accent);
             }
             string tip = over == Remove ? "Take this lot away: its zoning, its building and its yard."
-                : over == Auto ? (Model < 0 ? "The game chooses what stands here, and builds it up as the traffic lets people get about." : "Hand the choice back: the lot then builds up by itself again as the traffic runs.")
-                : over >= 0 ? (over == Shown ? "This is what stands here now." : "Click to build this here. The lot stays as you picked it.")
-                : Model < 0 ? "Click a building to put it on this lot." : "You picked this lot's building, so it stays as it is.";
+                : over == Auto ? (Model < 0 ? "The game chose what stands here." : "Hand the choice back: the game puts its own pick here.")
+                : over >= 0 ? (over == Shown ? "This is what stands here now." : "Click to build this here. It still builds up as the traffic runs.")
+                : Model < 0 ? "Click a building to put it on this lot." : "You picked this building. The lot still builds up as the traffic runs.";
             s.Text(tip, x + Pad, y + buttonsTop - 36, Wide - 2 * Pad, 32, 11, false, 3, Dock.Dim);
             s.Fill(x + Pad, y + buttonsTop, HalfW, ButtonH, 11, over == Auto ? Dock.Hover : Dock.Lift);
-            s.Text(Model < 0 ? "Grows by itself" : "Let it grow by itself", x + Pad, y + buttonsTop, HalfW, ButtonH, 13, true, 1, Model < 0 ? Dock.Accent : Dock.Light);
+            s.Text(Model < 0 ? "The game's choice" : "Let the game choose", x + Pad, y + buttonsTop, HalfW, ButtonH, 13, true, 1, Model < 0 ? Dock.Accent : Dock.Light);
             s.Fill(x + Pad + HalfW + Gap, y + buttonsTop, HalfW, ButtonH, 11, over == Remove ? Dock.Hover : Dock.Lift);
             s.Text("Remove", x + Pad + HalfW + Gap, y + buttonsTop, HalfW, ButtonH, 13, true, 1, Dock.Light);
         }

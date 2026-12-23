@@ -46,10 +46,15 @@ namespace Traffic.Sim
         /// The building the player picked for it: its place among the models of the lot's zone and
         /// size (see Footprints), or -1 where the lot's own number chooses. The player asked to
         /// "click it and pick from a menu or selection of options that fit that zone and size of
-        /// zone". A lot with a building picked for it has that building's level and keeps it: it
-        /// does not build up by itself, since what it built up into would not be what was picked.
+        /// zone". Picking one gives the lot that building's level. The lot still builds up as the
+        /// traffic runs (the player asked for that: "keep growing even after i pick a building"),
+        /// and what it builds up into is then the game's choice again, until the player picks at
+        /// that level too: the pick only counts while the lot is at the level of the building picked.
         /// </summary>
         public int Model = -1;
+
+        /// <summary>Whether the building standing on it now is one the player picked.</summary>
+        public bool Picked => Model >= 0 && Model < Models(Kind, Size) && LevelOf(Kind, Size, Model) == Level;
 
         /// <summary>Where the models of a zone and a size of lot are kept in Footprints' tables.</summary>
         public static int Shelf(ZoneKind kind, int size)
@@ -694,8 +699,6 @@ namespace Traffic.Sim
             foreach (Lot lot in Built)
             {
                 if (lot.I != i || lot.J != j) continue;
-                // A lot with a building picked for it stays as it was picked.
-                if (lot.Model >= 0) return false;
                 lot.Level = Math.Max(0, Math.Min(level, Footprints.Highest(lot.Kind, lot.Size)));
                 return true;
             }
@@ -721,8 +724,8 @@ namespace Traffic.Sim
         /// <summary>
         /// Pick the building that stands on the lot whose building is on a square: one of the
         /// models of its zone and size, by its place among them, which also gives the lot that
-        /// model's level; or -1 to hand the choice back to the lot's own number, after which it
-        /// builds up by itself again. False if no building stands there or there is no such model.
+        /// model's level; or -1 to hand the choice back to the lot's own number, at the level it
+        /// has. False if that changes nothing, no building stands there or there is no such model.
         /// </summary>
         public bool SetModel(int i, int j, int model)
         {
@@ -732,11 +735,12 @@ namespace Traffic.Sim
                 if (model >= Lot.Models(lot.Kind, lot.Size)) return false;
                 if (model < 0)
                 {
-                    if (lot.Model < 0) return false;
+                    // (One picked for a level the lot has since built up past is forgotten too, but that changes nothing to see.)
+                    bool was = lot.Picked;
                     lot.Model = -1;
-                    return true;
+                    return was;
                 }
-                if (lot.Model == model) return false;
+                if (lot.Model == model && lot.Picked) return false;
                 lot.Model = model;
                 lot.Level = Lot.LevelOf(lot.Kind, lot.Size, model);
                 return true;
@@ -785,8 +789,8 @@ namespace Traffic.Sim
                 if (kind < 1 || kind > 3 || size < 1 || size > 3 || deep < 0 || deep > LotDeepest || q < 0 || q > 3) continue;
                 int level = f.Length > 6 ? Math.Max(0, Math.Min(int.Parse(f[6], CultureInfo.InvariantCulture), Footprints.Highest((ZoneKind)kind, size))) : 0;
                 int model = f.Length > 7 ? int.Parse(f[7], CultureInfo.InvariantCulture) : -1;
+                // (The level is the lot's own: it may have built up past the building that was picked for it.)
                 if (model < 0 || model >= Lot.Models((ZoneKind)kind, size)) model = -1;
-                else level = Lot.LevelOf((ZoneKind)kind, size, model);
                 Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Level = level, Model = model, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
             }
         }

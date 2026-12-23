@@ -451,8 +451,7 @@ namespace Traffic.Sim
             }
             if (!Growth) return;
             Lot lot = World.Lots[Doors[door].Lot];
-            // A lot the player picked a building for stays as picked: it is not built up for them.
-            if (lot.Model >= 0 || lot.Level >= Footprints.Highest(lot.Kind, lot.Size) || lot.Level >= GrowDrives.Length) return;
+            if (lot.Level >= Footprints.Highest(lot.Kind, lot.Size) || lot.Level >= GrowDrives.Length) return;
             int needed = home ? GrowDrives[lot.Level] * homeCars[door] : GrowVisits[lot.Level] * Math.Max(1, Math.Min(lot.Size, 3));
             if (homeDrives[door] < needed) return;
             if (home)

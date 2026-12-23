@@ -119,7 +119,7 @@ namespace Traffic.Ui
 
         public bool LotPicked => PickedLot != null;
 
-        /// <summary>Give the picked lot one of the buildings of its zone and size, or -1 to let its own number choose and the lot build up by itself again. True if that changed it.</summary>
+        /// <summary>Give the picked lot one of the buildings of its zone and size, or -1 to let its own number choose. True if that changed it.</summary>
         public bool SetLotModel(int model)
         {
             if (!LotPicked || !map.SetModel(lotI, lotJ, model)) return false;
@@ -660,7 +660,7 @@ namespace Traffic.Ui
         {
             get
             {
-                if (LotPicked) return "Pick the building for this lot from the card. It stays as picked until you let it grow by itself again.";
+                if (LotPicked) return "Pick the building for this lot from the card. It still builds up as the traffic runs.";
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away. A click on a building takes its whole lot."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue. Click a building to pick another for its lot.";
                 if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles before the clock runs out. Click a road for another count point.")

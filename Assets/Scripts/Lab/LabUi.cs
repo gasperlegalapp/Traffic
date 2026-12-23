@@ -281,7 +281,7 @@ namespace Traffic.Lab
                 {
                     lotCard.Kind = lot.Kind;
                     lotCard.Size = lot.Size;
-                    lotCard.Model = lot.Model;
+                    lotCard.Model = lot.Picked ? lot.Model : -1;
                     lotCard.Shown = lot.ModelAt(lot.Level);
                     lotCard.Roof = (lot.Seed >> 4) % ArtKit.RoofSchemes;
                     if (lotCard.Pictures == null)
