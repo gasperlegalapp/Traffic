@@ -185,6 +185,72 @@ namespace Traffic.Tests
             }
         }
 
+        /// <summary>Whether two lines cross: any piece of one with any piece of the other.</summary>
+        private static bool Cross(IList<Vec> a, IList<Vec> b)
+        {
+            for (int i = 0; i + 1 < a.Count; i++)
+            {
+                for (int k = 0; k + 1 < b.Count; k++)
+                {
+                    double d1x = a[i + 1].X - a[i].X, d1y = a[i + 1].Y - a[i].Y, d2x = b[k + 1].X - b[k].X, d2y = b[k + 1].Y - b[k].Y;
+                    double den = d1x * d2y - d1y * d2x;
+                    if (Math.Abs(den) < 1e-12) continue;
+                    double t = ((b[k].X - a[i].X) * d2y - (b[k].Y - a[i].Y) * d2x) / den, u = ((b[k].X - a[i].X) * d1y - (b[k].Y - a[i].Y) * d1x) / den;
+                    if (t > 0 && t < 1 && u > 0 && u < 1) return true;
+                }
+            }
+            return false;
+        }
+
+        [TestCase("h4", "h1", -1)]
+        [TestCase("h4", "h1", 1)]
+        [TestCase("a1x2", "a1", -1)]
+        [TestCase("h2", "h1", 1)]
+        public void ARampOffTheOutsideOfABendIsJoinedAndNoLineCrossesIt(string road, string rampKind, int side)
+        {
+            // A one-way road comes down from the north and turns square, to the east or to the west, and a ramp leaves from
+            // the corner at 45 degrees, between where the road came from and where it goes: off the outside of the bend.
+            // Both ways on lie to the same side of straight on, so both counted as the same kind of turn, a lane has one
+            // path for each kind, and the ramp was given none: nothing led into it, and the road's edge line was painted
+            // across its mouth. The player sent a picture: "the line should not be crossing the off ramp".
+            EditableMap map = Map(road, 0, 20, 0, 0, road, 0, 0, 20 * side, 0, rampKind, 0, 0, 12 * side, -12);
+            World world = map.ToWorld();
+            Node corner = world.Nodes.Single(n => n.Arms.Count == 3);
+            Assert.IsFalse(corner.Controlled, "a road that forks has no light");
+            Lane ramp = world.Lanes.Single(l => l.Kind == LaneKind.Road && Math.Abs(Math.Abs(Math.Cos(l.Path.At(l.Length / 2).H)) - Math.Sqrt(0.5)) < 0.05);
+            List<Lane> into = world.Lanes.Where(l => l.Kind == LaneKind.Connector && l.Next == ramp.Id).ToList();
+            Assert.AreEqual(1, into.Count, "one lane leads into the ramp");
+            // It is the lane on the outside of the bend, which also carries on round it.
+            Lane from = world.Lanes[into[0].From];
+            int lanes = RoadType.ById(road).Forward;
+            Assert.AreEqual(side < 0 ? 0 : lanes - 1, from.Slot);
+            Assert.AreEqual(2, world.Lanes.Count(l => l.Kind == LaneKind.Connector && l.From == from.Id));
+            Assert.AreEqual(lanes + 1, world.Lanes.Count(l => l.Kind == LaneKind.Connector && l.Node == corner.Id), "every lane of the road still goes round the bend");
+            // No line is painted across the way into the ramp, nor across any other way through the junction.
+            foreach (Lane way in world.Lanes.Where(l => l.Kind == LaneKind.Connector && l.Node == corner.Id))
+            {
+                var middle = new List<Vec>();
+                for (double s = 1.5; s <= way.Length - 1.5; s += 0.5)
+                {
+                    PathPose at = way.Path.At(s);
+                    middle.Add(P(at.X, at.Y));
+                }
+                foreach (Marking m in world.Markings) Assert.IsFalse(m.DashOn == 0 && Cross(m.Pts, middle), "a solid line is painted across a way through the junction");
+            }
+            // And traffic takes it: some of what arrives leaves by the ramp, with no crash.
+            var sim = new Simulation(world, 4) { ArrivalsPerMinute = 14 };
+            int took = 0;
+            var counted = new HashSet<int>();
+            for (int i = 0; i < 30 * 240; i++)
+            {
+                sim.Step();
+                foreach (Car c in sim.Cars) if (c.Lane == ramp.Id && counted.Add(c.Id)) took++;
+            }
+            Assert.Greater(took, 5, "nobody takes the ramp");
+            Assert.Greater(sim.Left, 20);
+            Assert.AreEqual(0, sim.Crashes);
+        }
+
         [Test]
         public void OneLaneOpensToTwoWithoutSteppingAside()
         {

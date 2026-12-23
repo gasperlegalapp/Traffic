@@ -975,6 +975,28 @@ namespace Traffic.Sim
                     bool ahead = node.Arms.Count == 2 || d < Math.PI / 4; // with two arms it is a bend in the road, not a turn
                     if (ahead && (straight == null || d < Math.Abs(Wrap(straight.Angle - heading)))) straight = other;
                 }
+                // Two ways on that lie to the same side, with nothing near enough straight on to count as it: the one that
+                // turns less is the way straight on all the same. A lane has one path for each kind of turn, so the second
+                // of two lefts was given none, and nothing could reach that road. An off-ramp leaving at 45 degrees from
+                // the outside of a right-angled bend in a highway was built with no lane leading into it, and the
+                // highway's edge line was painted right across its mouth: the player sent a picture of it.
+                if (straight == null && node.Arms.Count > 2)
+                {
+                    for (int side = 1; side >= -1; side -= 2)
+                    {
+                        Approach least = null;
+                        int count = 0;
+                        foreach (Approach other in node.Arms)
+                        {
+                            if (other == arm || other.Outbound.Count == 0) continue;
+                            double d = Wrap(other.Angle - heading);
+                            if ((d > 0 ? 1 : -1) != side) continue;
+                            count++;
+                            if (least == null || Math.Abs(d) < Math.Abs(Wrap(least.Angle - heading))) least = other;
+                        }
+                        if (count >= 2 && (straight == null || Math.Abs(Wrap(least.Angle - heading)) < Math.Abs(Wrap(straight.Angle - heading)))) straight = least;
+                    }
+                }
                 foreach (Approach other in node.Arms)
                 {
                     if (other == arm || other.Outbound.Count == 0) continue;
