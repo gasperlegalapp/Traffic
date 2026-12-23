@@ -341,7 +341,7 @@ namespace Traffic.Sim
                 var scales = new double[levels];
                 for (int level = 0; level < levels; level++)
                 {
-                    double[] fp = Footprints.At(lot.Kind, lot.Size, level, lot.Seed);
+                    double[] fp = lot.FootprintAt(level);
                     double k = Math.Min(1, Math.Min((tHi - tLo) / ((fp[1] - fp[0]) * nominal), (aHi - aLo) / ((fp[3] - fp[2]) * nominal)));
                     // (What a lot grows into may be made a little smaller still than what it starts as.)
                     if ((passage != 0 || front > 0) && k < (level == 0 ? Smallest : Smallest - 0.1)) return false;

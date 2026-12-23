@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using Traffic.Art;
@@ -195,6 +196,48 @@ namespace Traffic.Tests
                     }
                 }
             }
+        }
+
+        [Test]
+        public void EveryBuildingHasAPictureForTheMenu()
+        {
+            // The card beside a picked lot shows a small picture of each building that could stand on it.
+            ArtFile file = Load();
+            string[] zones = { "res", "com", "ind" };
+            int drawn = 0;
+            for (int zone = 0; zone < 3; zone++)
+            {
+                for (int size = 1; size <= 3; size++)
+                {
+                    var models = file.Models.FindAll(m => m.Name.StartsWith(zones[zone] + "/" + size + "/"));
+                    Assert.AreEqual(Lot.Models((ZoneKind)(zone + 1), size), models.Count, "the card offers as many as there are models");
+                    foreach (ArtModel model in models)
+                    {
+                        const int dots = 48;
+                        byte[] picture = Thumbs.Render(file, model, dots);
+                        Assert.AreEqual(dots * dots * 4, picture.Length);
+                        int solid = 0, onEdge = 0;
+                        var colors = new HashSet<int>();
+                        for (int i = 0; i < dots * dots; i++)
+                        {
+                            if (picture[i * 4 + 3] < 128) continue;
+                            solid++;
+                            colors.Add((picture[i * 4] >> 4 << 8) | (picture[i * 4 + 1] >> 4 << 4) | (picture[i * 4 + 2] >> 4));
+                            int x = i % dots, y = i / dots;
+                            if (x == 0 || y == 0 || x == dots - 1 || y == dots - 1) onEdge++;
+                        }
+                        // It fills a fair part of its square, is not one flat color, and is not cut off at the edge.
+                        Assert.Greater(solid, dots * dots / 8, model.Name);
+                        Assert.Greater(colors.Count, 3, model.Name);
+                        Assert.AreEqual(0, onEdge, model.Name);
+                        drawn++;
+                    }
+                }
+            }
+            Assert.Greater(drawn, 80);
+            // A kit house can be shown with its roof in another color, as it stands on the lot.
+            ArtModel house = file.Models.Find(m => m.Name == "res/1/a");
+            CollectionAssert.AreNotEqual(Thumbs.Render(file, house, 32), Thumbs.Render(file, house, 32, 3));
         }
 
         [Test]

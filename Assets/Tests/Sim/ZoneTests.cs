@@ -321,6 +321,99 @@ namespace Traffic.Tests
         }
 
         [Test]
+        public void TheBuildingOnALotCanBePickedAndStaysAsPicked()
+        {
+            // The player asked for it: "once it's placed, we can click it and pick from a menu or selection of options
+            // that fit that zone and size of zone".
+            EditableMap map = Street();
+            map.SetZone(-6, 1, 6, 1, ZoneKind.Residential);
+            map.SetZone(-6, -1, 6, -1, ZoneKind.Commercial);
+            List<Lot> lots = map.Lots();
+            Lot home = lots.First(l => l.Kind == ZoneKind.Residential && l.Size == 1);
+            int count = Lot.Models(home.Kind, home.Size);
+            Assert.AreEqual(Footprints.Levels[0].Length, count);
+            Assert.AreEqual(-1, home.Model);
+            Assert.AreEqual(Footprints.Pick(home.Kind, home.Size, 0, home.Seed), home.ModelAt(0), "left alone, its own number chooses");
+            string plain = map.Serialize();
+            // Flats, on a lot that started as a house: the lot is then as built up as flats are.
+            int flats = Enumerable.Range(0, count).First(m => Lot.LevelOf(home.Kind, home.Size, m) == 2 && m != Footprints.Pick(home.Kind, home.Size, 2, home.Seed));
+            Assert.IsTrue(map.SetModel(home.I, home.J, flats));
+            Assert.IsFalse(map.SetModel(home.I, home.J, flats), "picking the same again changes nothing");
+            Assert.IsFalse(map.SetModel(home.I, home.J, count), "there is no such building");
+            Assert.IsFalse(map.SetModel(home.I + 100, home.J, 0), "nor any lot there");
+            List<Lot> after = map.Lots();
+            Lot picked = after.First(l => l.I == home.I && l.J == home.J);
+            Assert.AreEqual(flats, picked.Model);
+            Assert.AreEqual(2, picked.Level);
+            Assert.AreEqual(flats, picked.ModelAt(picked.Level));
+            CollectionAssert.AreEqual(Footprints.All[0][flats], picked.FootprintAt(2), "and the ground it covers is that building's");
+            // Nothing else moved.
+            CollectionAssert.AreEqual(lots.Where(l => l != home).Select(Told).ToList(), after.Where(l => l != picked).Select(Told).ToList());
+            // It is saved, and reads back.
+            string saved = map.Serialize();
+            Assert.AreNotEqual(plain, saved);
+            EditableMap loaded = EditableMap.Parse(saved);
+            Lot read = loaded.Lots().First(l => l.I == home.I && l.J == home.J);
+            Assert.AreEqual(flats, read.Model);
+            Assert.AreEqual(2, read.Level);
+            Assert.AreEqual(saved, loaded.Serialize());
+            // It stays as picked: zoning more ground leaves it, and it is not built up or down for the player.
+            map.SetZone(-6, 2, 6, 3, ZoneKind.Residential);
+            Assert.AreEqual(flats, map.Lots().First(l => l.I == home.I && l.J == home.J).Model);
+            Assert.IsFalse(map.SetLevel(home.I, home.J, 0));
+            Assert.AreEqual(2, map.Lots().First(l => l.I == home.I && l.J == home.J).Level);
+            // A house picked for it brings it back down to a house.
+            int house = Enumerable.Range(0, count).First(m => Lot.LevelOf(home.Kind, home.Size, m) == 0);
+            Assert.IsTrue(map.SetModel(home.I, home.J, house));
+            Assert.AreEqual(0, map.Lots().First(l => l.I == home.I && l.J == home.J).Level);
+            // Handed back, the game chooses again and may build it up.
+            Assert.IsTrue(map.SetModel(home.I, home.J, -1));
+            Assert.IsFalse(map.SetModel(home.I, home.J, -1));
+            Assert.AreEqual(-1, map.Lots().First(l => l.I == home.I && l.J == home.J).Model);
+            Assert.IsTrue(map.SetLevel(home.I, home.J, 1));
+            // Every zone and size has buildings to pick from, at every level.
+            foreach (ZoneKind kind in new[] { ZoneKind.Residential, ZoneKind.Commercial, ZoneKind.Industrial })
+            {
+                for (int size = 1; size <= 3; size++)
+                {
+                    Assert.Greater(Lot.Models(kind, size), 2, kind + " " + size);
+                    for (int level = 0; level <= 2; level++)
+                        Assert.IsTrue(Enumerable.Range(0, Lot.Models(kind, size)).Any(m => Lot.LevelOf(kind, size, m) == level), kind + " " + size + " at level " + level);
+                }
+            }
+        }
+
+        [Test]
+        public void ClearingALotTakesItsBuildingAndItsYard()
+        {
+            // The player could not get rid of zones: "i need to be able to remove or delete zones on the map".
+            EditableMap map = Street();
+            map.SetZone(-6, 1, 6, 3, ZoneKind.Residential);
+            map.SetZone(-3, 9, -2, 9, ZoneKind.Commercial);
+            List<Lot> lots = map.Lots();
+            Lot deep = lots.First(l => l.Deep > 0);
+            int i0, j0, i1, j1;
+            deep.Squares(out i0, out j0, out i1, out j1);
+            int zoned = map.Zones.Count, squares = Squares(deep);
+            Assert.Greater(squares, 1);
+            // A click anywhere on it, its yard included, is on the lot.
+            int yardI = deep.Quarter == 3 ? deep.I : i0, yardJ = deep.Quarter == 3 ? j1 : j0;
+            Assert.AreEqual(deep.I, map.LotOn(yardI, yardJ).I);
+            Assert.AreEqual(squares, map.ClearZone(yardI, yardJ));
+            Assert.AreEqual(zoned - squares, map.Zones.Count);
+            for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) Assert.AreEqual(ZoneKind.None, map.ZoneAt(i, j));
+            Assert.IsNull(map.LotOn(yardI, yardJ));
+            List<Lot> after = map.Lots();
+            Assert.AreEqual(lots.Count - 1, after.Count, "the other lots stand as they did");
+            CollectionAssert.AreEqual(lots.Where(l => l != deep).Select(Told).ToList(), after.Select(Told).ToList());
+            // A zoned square nothing is built on goes by itself, and bare ground has nothing to clear.
+            Assert.IsNull(map.LotOn(-3, 9));
+            Assert.AreEqual(1, map.ClearZone(-3, 9));
+            Assert.AreEqual(ZoneKind.Commercial, map.ZoneAt(-2, 9));
+            Assert.AreEqual(0, map.ClearZone(0, 15));
+        }
+
+        [Test]
         public void ZonesAreSavedWithTheDrawing()
         {
             EditableMap map = Street();

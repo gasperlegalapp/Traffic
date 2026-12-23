@@ -13,6 +13,12 @@ namespace Traffic.Ui
         /// <summary>An outline, drawn inside the box.</summary>
         void Stroke(double x, double y, double w, double h, double radius, double width, uint color);
         void Icon(string name, double x, double y, double size, uint color);
+        /// <summary>
+        /// A picture in a square box. It is made the first time it is asked for under its key and
+        /// kept: so many dots a side, four bytes a dot (red, green, blue, and how solid), rows
+        /// from the top. Nothing is drawn where there is none to make.
+        /// </summary>
+        void Picture(string key, int dots, System.Func<byte[]> make, double x, double y, double size);
         /// <summary>Text in a box. Align 0 is left, 1 centered, 2 right, all on one line; 3 starts top left and wraps.</summary>
         void Text(string text, double x, double y, double w, double h, int size, bool bold, int align, uint color);
     }
@@ -654,11 +660,11 @@ namespace Traffic.Ui
                 case DockKind.Tool:
                     title = item.Index == 0 ? "Road" : item.Index == 1 ? "Bulldoze" : item.Index == 2 ? "Replace" : item.Index == 3 ? "Move" : item.Index == 4 ? "Lane" : item.Index == 6 ? "Zones" : item.Index == 7 ? "Count" : "Signs";
                     body = item.Index == 7 ? "Count the vehicles that pass a point. Click a road, and everything that crosses that spot is counted, both ways and in every lane; the number stands over it while the traffic runs.\nA count point can ask for something: so many vehicles before a clock runs out. Set that on its card. The clock starts with the traffic, and the goal is lost if too few have gone by when it reaches nothing.\nKey " + ToolKeys[7] + "."
-                        : item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none.\nKey Z; press it again for the next zone."
+                        : item.Index == 6 ? "Set ground aside for homes, shops or industry. Pick a zone and drag over the squares to paint them.\nBuildings go up by themselves on zoned squares within three squares of a street or an avenue. A highway serves none.\nClick a building to pick another for its lot. Remove, or the bulldozer, takes zoning away.\nKey Z; press it again for the next zone."
                         : item.Index == 5 ? "Set the rules of the road. Click a lane, and a card sets what runs the intersection it leads to (a traffic light, stop signs all round, a stop or yield sign on that street only, or nothing) and the speed limit posted on its road.\nThe rules are Ohio's: a stop sign means stop, then give way to anything close enough to be a danger; with no signs, the driver on the left gives way to the one on the right.\nKey T."
                         : item.Index == 0 ? "Draw roads. Pick a shape and a kind of road, then click on the ground.\nKeys 1, 2 and 3 pick the shape. Tab steps to the next kind of road, Shift+Tab back. Alt+click a road to build more of its kind."
-                        : item.Index == 1 ? "Click a road to remove it.\nKey B."
-                        : item.Index == 2 ? "Pick a kind of road, then click a road to change it to that kind: wider or narrower, faster or slower, one-way or two.\nKey R."
+                        : item.Index == 1 ? "Click a road to remove it.\nClick a building to take its lot away, zoning and all, or a zoned square to clear it. Drag over zoned ground to clear a whole patch; roads under it are left alone.\nKey B."
+                        : item.Index == 2 ? "Pick a kind of road, then click a road to change it to that kind: wider or narrower, faster or slower, one-way or two.\nClick a building to pick another for its lot, from pictures of every one that fits.\nKey R."
                         : item.Index == 3 ? "Drag a point to move it, and the roads that meet there follow.\nDrag the middle of a road to bend it into a curve, or pull a curve back straight.\nKey M."
                         : "Work on single lanes. Click a lane to pick it, and a card offers to add a lane on that side of the road or take one away.\nDrag along the side of a road to add a lane for just that part: room to pull over, to pass, or to wait to turn. Run it to the end of the road and it becomes a lane of the junction there; run it up to an exit and it is the exit's own lane; start it where a ramp merges in and the ramp keeps its lane.\nKey L.";
                     break;
@@ -714,7 +720,7 @@ namespace Traffic.Ui
                     break;
                 case DockKind.Zone:
                     title = item.Index == 0 ? "Remove zoning" : ZoneTitles[item.Index] + " zone";
-                    body = item.Index == 0 ? "Drag over zoned squares to clear them. Their buildings go with the zoning."
+                    body = item.Index == 0 ? "Drag over zoned squares to clear them. Their buildings go with the zoning. A click on a building takes its whole lot. The bulldozer does the same."
                         : item.Index == 1 ? "Homes: houses with yards, and here and there a bigger house or a block of flats."
                         : item.Index == 2 ? "Shops and offices, from a corner shop to a tower."
                         : "Workshops, warehouses and factories.";

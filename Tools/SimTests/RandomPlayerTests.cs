@@ -93,9 +93,18 @@ namespace Traffic.Tests
                     {
                         pen.Tool = RoadPen.Bulldoze;
                         Vec p = onRoad();
+                        // Now and then off the road, where it may be over zoned ground: a click there, or a drag.
+                        if (rng.Next(3) == 0) p = P(p.X + (rng.Next(9) - 4) * Sq, p.Y + (rng.Next(9) - 4) * Sq);
                         what += "bulldoze (" + p.X + "," + p.Y + ")";
+                        map.Lots();
                         pen.Hover(p, pixel);
-                        pen.Click(p, out refused);
+                        // As the game does it: a press that takes hold is let go, and any other is a click.
+                        if (pen.Press(p))
+                        {
+                            if (rng.Next(2) == 0) pen.Drag(P(p.X + (rng.Next(7) - 3) * Sq, p.Y + (rng.Next(7) - 3) * Sq));
+                            pen.Release(out refused);
+                        }
+                        else pen.Click(p, out refused);
                     }
                     else if (a < 66)
                     {
@@ -113,11 +122,22 @@ namespace Traffic.Tests
                         Vec p = onRoad();
                         Vec q = P(p.X + (rng.Next(13) - 6) * Sq, p.Y + (rng.Next(13) - 6) * Sq);
                         what += "zone " + pen.Zoning;
+                        map.Lots();
                         pen.Hover(p, pixel);
                         pen.Press(p);
                         pen.Drag(q);
                         pen.Hover(q, pixel);
                         pen.Release(out refused);
+                        // A click on a building picks its lot: then one of the card's buttons, any of them.
+                        if (pen.LotPicked)
+                        {
+                            Lot lot = pen.PickedLot;
+                            int act = rng.Next(Lot.Models(lot.Kind, lot.Size) + 2) - 2;
+                            what += ", then the card's " + act;
+                            if (act == -2) pen.RemoveLot();
+                            else pen.SetLotModel(act);
+                            pen.Hover(q, pixel);
+                        }
                     }
                     else if (a < 86)
                     {

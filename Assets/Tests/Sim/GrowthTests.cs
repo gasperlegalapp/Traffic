@@ -17,6 +17,36 @@ namespace Traffic.Tests
         private const double Sq = EditableMap.ZoneSquare;
 
         [Test]
+        public void AHomeWithABuildingPickedForItIsNotBuiltUp()
+        {
+            // The player picks what stands on a lot; what it would build up into is not what they picked, so it stays.
+            EditableMap map;
+            ResidentTests.Town(3, out map);
+            var kept = new List<long>();
+            foreach (Lot lot in map.Built)
+            {
+                if (lot.Kind != ZoneKind.Residential || lot.Size != 1 || kept.Count >= 6) continue;
+                int house = Enumerable.Range(0, Lot.Models(lot.Kind, lot.Size)).First(m => Lot.LevelOf(lot.Kind, lot.Size, m) == 0);
+                Assert.IsTrue(map.SetModel(lot.I, lot.J, house));
+                kept.Add(EditableMap.ZoneKey(lot.I, lot.J));
+            }
+            Assert.AreEqual(6, kept.Count);
+            World world = map.ToWorld();
+            world.Lots = map.Lots(world.ZonedSquares);
+            var sim = new Simulation(world, 9) { ArrivalsPerMinute = 0, Growth = true };
+            sim.Settle();
+            for (int i = 0; i < 30 * 60 * 25; i++) sim.Step();
+            int others = 0;
+            foreach (Lot lot in world.Lots)
+            {
+                if (kept.Contains(EditableMap.ZoneKey(lot.I, lot.J))) Assert.AreEqual(0, lot.Level, "a home whose house was picked grew");
+                else if (lot.Kind == ZoneKind.Residential) others += lot.Level;
+            }
+            Assert.Greater(others, 10, "the homes left to themselves did");
+            Assert.AreEqual(0, sim.Crashes);
+        }
+
+        [Test]
         public void HomesGrowWhereTheirPeopleGetAboutAndBringMoreCars()
         {
             EditableMap map;

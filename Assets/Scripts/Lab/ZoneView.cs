@@ -24,7 +24,7 @@ namespace Traffic.Lab
     {
         /// <summary>The zones' colors, by ZoneKind.</summary>
         public static readonly int[] ZoneColors = { 0xe7edf0, 0xe0483f, 0x3f7fe0, 0xf2c230 };
-        private static readonly string[] Prefix = { "", "res/", "com/", "ind/" };
+        public static readonly string[] Prefix = { "", "res/", "com/", "ind/" };
 
         private readonly GameObject builtTint;
         // Kept for when a home grows while the traffic runs: its building is stood again, and the driveways paved again.
@@ -184,7 +184,7 @@ namespace Traffic.Lab
             if (!drives.Empty) drivesObject = MeshKit.Spawn("Driveways", drives.Build(), MeshKit.Lit(MeshKit.Hex(0xb9b6ac), 0.05f), root, false);
         }
 
-        /// <summary>Stand a lot's building: the model for its zone, size and level that its own number picks.</summary>
+        /// <summary>Stand a lot's building: the model for its zone, size and level that the player picked for it, or that its own number picks.</summary>
         private GameObject Stand(Lot lot)
         {
             string key = Prefix[(int)lot.Kind] + lot.Size + "/";
@@ -198,7 +198,7 @@ namespace Traffic.Lab
             // that was needed to leave room for cars or to keep it off a road's pavement.
             float across = (float)lot.Unit;
             GameObject go;
-            int pick = Footprints.Pick(lot.Kind, lot.Size, lot.Level, lot.Seed);
+            int pick = lot.ModelAt(lot.Level);
             if (models.Count > 0 && pick >= 0 && pick < models.Count)
             {
                 ArtModel model = models[pick];

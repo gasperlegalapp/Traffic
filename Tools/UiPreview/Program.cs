@@ -61,6 +61,20 @@ internal sealed class HtmlSurface : ISurface
         Html.Append("<img src='" + data + "' style='" + Place(x, y, size, size) + "'>\n");
     }
 
+    private readonly Dictionary<string, string> pictures = new Dictionary<string, string>();
+
+    public void Picture(string key, int dots, Func<byte[]> make, double x, double y, double size)
+    {
+        string data;
+        if (!pictures.TryGetValue(key, out data))
+        {
+            byte[] made = make();
+            data = made == null ? null : "data:image/png;base64," + Convert.ToBase64String(Png.Encode(made, dots, dots));
+            pictures[key] = data;
+        }
+        if (data != null) Html.Append("<img src='" + data + "' style='" + Place(x, y, size, size) + "'>\n");
+    }
+
     public void Text(string text, double x, double y, double w, double h, int size, bool bold, int align, uint color)
     {
         string flow = align == 3
@@ -224,9 +238,33 @@ internal static class Program
             scene++;
         }
         double scenesHigh = 16 + ((scene + 2) / 3) * 330;
+        // The card beside a picked lot: every building that fits its zone and size, drawn from the game's own models.
+        const double cardsHigh = 560;
+        double cardsTop = scenesTop + scenesHigh;
+        s.Html.Append("<div style='left:0;top:" + cardsTop + "px;width:" + w + "px;height:" + cardsHigh + "px;background:#141a1e'></div>\n");
+        Traffic.Art.ArtFile art = null;
+        string artAt = Path.Combine(AppContext.BaseDirectory, "../../../../../Assets/Resources/Art/models.bytes");
+        if (File.Exists(artAt)) art = Traffic.Art.ArtFile.Read(File.ReadAllBytes(artAt));
+        string[] shelves = { "", "res/", "com/", "ind/" };
+        for (int i = 0; i < 3; i++)
+        {
+            var card = new LotCard { Kind = (ZoneKind)(i + 1), Size = i == 2 ? 2 : 1, Model = i == 1 ? 7 : -1, Shown = i == 1 ? 7 : i == 0 ? 3 : 1, Roof = i == 0 ? 3 : 0 };
+            if (art != null)
+            {
+                card.Pictures = (kind, size, model, roof, dots) =>
+                {
+                    var models = art.Models.FindAll(m => m.Name.StartsWith(shelves[(int)kind] + size + "/"));
+                    if (model >= models.Count) return null;
+                    return kind == ZoneKind.Industrial ? Traffic.Art.Thumbs.Render(art, models[model], dots, 0, 0.78, 0.74, 0.68) : Traffic.Art.Thumbs.Render(art, models[model], dots, roof);
+                };
+            }
+            s.OffsetY = cardsTop;
+            card.Layout(i * 420 - 60, 280, w, cardsHigh);
+            card.Draw(s, i == 0 ? 96 : -1, i == 0 ? 80 + 60 : -1);
+        }
         string backdrop = "<div style='left:0;top:" + scenesTop + "px;width:" + w + "px;height:" + scenesHigh + "px;background:#dfe6dc'></div>\n";
         string page = "<!doctype html><meta charset='utf-8'><style>body{margin:0;font-family:Arial,'Liberation Sans',sans-serif}div,img{position:absolute;box-sizing:border-box}</style>\n"
-            + "<div style='position:relative;width:" + w + "px;height:" + (states.Length * h + 130 + scenesHigh) + "px'>\n" + backdrop + s.Html + scenes + "</div>";
+            + "<div style='position:relative;width:" + w + "px;height:" + (states.Length * h + 130 + scenesHigh + cardsHigh) + "px'>\n" + backdrop + s.Html + scenes + "</div>";
         File.WriteAllText(args.Length > 0 ? args[0] : "toolbar.html", page);
         // A second file, if asked for: how far the pointer has to go to change tools, before and now.
         if (args.Length > 1)
@@ -608,6 +646,38 @@ internal static class PenScenes
         pen.Press(P(4 * sq, 5 * sq));
         pen.Drag(P(8 * sq, 7 * sq));
         add("Zones: homes (red), shops (blue) and industry (yellow) beside two streets, with the zone tool dragging out more shops", pen, 8 * sq, 7 * sq, 0, 2 * sq, 1.6);
+
+        // The same town, with a building clicked with the zone tool: its lot is picked, for the card to offer what could stand on it.
+        Func<RoadPen> town = () =>
+        {
+            RoadPen t = simple("s2");
+            Click(t, -14 * sq, 0, 1 / 1.6);
+            Click(t, 14 * sq, 0, 1 / 1.6);
+            t.Cancel();
+            t.Map.SetZone(-12, 1, 0, 3, ZoneKind.Residential);
+            t.Map.SetZone(4, 1, 12, 3, ZoneKind.Commercial);
+            t.Map.SetZone(-12, -3, 12, -1, ZoneKind.Industrial);
+            t.Map.Lots();
+            return t;
+        };
+        string none;
+        pen = town();
+        pen.Tool = RoadPen.Zone;
+        pen.Hover(P(-6 * sq, 1 * sq), 1 / 1.6);
+        pen.Press(P(-6 * sq, 1 * sq));
+        pen.Release(out none);
+        add("Zones: a click on a building picks its lot (ringed in white), and the pointer is over another", pen, 6 * sq, 1 * sq, 0, 0, 1.6);
+
+        pen = town();
+        pen.Tool = RoadPen.Bulldoze;
+        add("Bulldozer over a building: its whole lot will go, zoning and yard, and the road stays", pen, 7 * sq, 1.2 * sq, 0, 0, 1.6);
+
+        pen = town();
+        pen.Tool = RoadPen.Bulldoze;
+        pen.Hover(P(-10 * sq, -1 * sq), 1 / 1.6);
+        pen.Press(P(-10 * sq, -1 * sq));
+        pen.Drag(P(-3 * sq, -3 * sq));
+        add("Bulldozer dragged over zoned ground: the patch that will be cleared", pen, -3 * sq, -3 * sq, 0, 0, 1.6);
 
         // Two lanes split apart and brought back together, lane for lane.
         Func<int, RoadPen> rejoin = steps =>

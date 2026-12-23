@@ -481,7 +481,8 @@ namespace Traffic.Lab
             bool changed = pen.Release(out refused);
             if (refused != null) Toast(refused);
             if (refused != null) sound.Ui("no");
-            else if (changed) sound.Ui(tool == RoadPen.Zone ? "zone" : tool == RoadPen.Lane ? "lay" : "snap");
+            else if (changed) sound.Ui(tool == RoadPen.Bulldoze ? "bulldoze" : tool == RoadPen.Zone ? "zone" : tool == RoadPen.Lane ? "lay" : "snap");
+            else if (pen.LotPicked) sound.Ui("snap");
             if (changed) DrawingChanged(before);
         }
 
@@ -513,6 +514,15 @@ namespace Traffic.Lab
         private static string NameOf(CountSpot spot)
         {
             return spot.Name.Length > 0 ? spot.Name : "a count point";
+        }
+
+        /// <summary>A click on the card beside a picked lot: a building to stand on it, the choice handed back, or the lot taken away.</summary>
+        private void LotAction(int act)
+        {
+            string before = drawing.Serialize();
+            bool changed = act == LotCard.Remove ? pen.RemoveLot() : pen.SetLotModel(act);
+            sound.Ui(!changed ? "click" : act == LotCard.Remove ? "bulldoze" : act == LotCard.Auto ? "click" : "pop");
+            if (changed) DrawingChanged(before);
         }
 
         /// <summary>A button on the count tool's card was pressed.</summary>

@@ -27,6 +27,7 @@ namespace Traffic.Lab
         private readonly LaneCard laneCard = new LaneCard();
         private readonly SignCard signCard = new SignCard();
         private readonly CountCard countCard = new CountCard();
+        private readonly LotCard lotCard = new LotCard();
         /// <summary>The tools in a ring at the pointer (a right-click with nothing in hand, or the space bar), and the place on the ground it was opened over.</summary>
         private readonly Wheel wheel = new Wheel();
         private Vec wheelAt;
@@ -268,6 +269,32 @@ namespace Traffic.Lab
                         e.Use();
                     }
                     overCard |= countCard.Contains(mouse.x, mouse.y);
+                }
+            }
+
+            // Beside a lot picked by a click on its building: pictures of what could stand on it.
+            if (building && pen.LotPicked)
+            {
+                Lot lot = pen.PickedLot;
+                Vector3 spot = cam.WorldToScreenPoint(MeshKit.ToWorld(lot.Middle.X, lot.Middle.Y));
+                if (spot.z > 0)
+                {
+                    lotCard.Kind = lot.Kind;
+                    lotCard.Size = lot.Size;
+                    lotCard.Model = lot.Model;
+                    lotCard.Shown = lot.ModelAt(lot.Level);
+                    lotCard.Roof = (lot.Seed >> 4) % ArtKit.RoofSchemes;
+                    if (lotCard.Pictures == null)
+                        lotCard.Pictures = (kind, size, model, roof, dots) => ArtKit.Picture(ZoneView.Prefix[(int)kind] + size + "/", model, dots, roof, kind == ZoneKind.Industrial);
+                    lotCard.Layout(spot.x / scale, (Screen.height - spot.y) / scale, w, (float)dock.Top - 8);
+                    if (e.type == EventType.Repaint) lotCard.Draw(surface, mouse.x, mouse.y);
+                    if (e.type == EventType.MouseDown && e.button == 0 && lotCard.Contains(mouse.x, mouse.y))
+                    {
+                        int act = lotCard.ItemAt(mouse.x, mouse.y);
+                        if (act != LotCard.None) LotAction(act);
+                        e.Use();
+                    }
+                    overCard |= lotCard.Contains(mouse.x, mouse.y);
                 }
             }
 
@@ -682,6 +709,38 @@ namespace Traffic.Lab
                     icons[name] = t;
                 }
                 GUI.DrawTexture(new Rect((float)x, (float)y, (float)size, (float)size), t, ScaleMode.StretchToFill, true, 0, Tint(color), 0, 0);
+            }
+
+            private readonly Dictionary<string, Texture2D> pictures = new Dictionary<string, Texture2D>();
+
+            public void Picture(string key, int dots, System.Func<byte[]> make, double x, double y, double size)
+            {
+                Texture2D t;
+                if (!pictures.TryGetValue(key, out t))
+                {
+                    byte[] made = make();
+                    if (made != null && made.Length == dots * dots * 4)
+                    {
+                        var pixels = new Color32[dots * dots];
+                        for (int row = 0; row < dots; row++)
+                        {
+                            // The picture's rows run from the top; a texture's run from the bottom.
+                            for (int col = 0; col < dots; col++)
+                            {
+                                int o = (row * dots + col) * 4;
+                                pixels[(dots - 1 - row) * dots + col] = new Color32(made[o], made[o + 1], made[o + 2], made[o + 3]);
+                            }
+                        }
+                        t = new Texture2D(dots, dots, TextureFormat.RGBA32, false);
+                        t.SetPixels32(pixels);
+                        t.wrapMode = TextureWrapMode.Clamp;
+                        t.filterMode = FilterMode.Bilinear;
+                        t.Apply(false);
+                    }
+                    // Kept even where there was nothing to make, so that it is not tried again every frame.
+                    pictures[key] = t;
+                }
+                if (t != null) GUI.DrawTexture(new Rect((float)x, (float)y, (float)size, (float)size), t, ScaleMode.StretchToFill, true, 0, Color.white, 0, 0);
             }
 
             public void Text(string text, double x, double y, double w, double h, int size, bool bold, int align, uint color)
@@ -1191,7 +1250,7 @@ namespace Traffic.Lab
                         // With nothing in hand to take back, it opens the wheel of tools where the pointer is.
                         if (panning && !panMoved && building)
                         {
-                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0) pen.Back();
+                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0 || pen.LotPicked) pen.Back();
                             else OpenWheel(pixel, scale);
                         }
                         panning = false;
@@ -1247,7 +1306,7 @@ namespace Traffic.Lab
                         // Esc lets go of whatever is in hand; with nothing in hand it opens the menu.
                         if (e.keyCode == KeyCode.Escape)
                         {
-                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0) StopDrawing();
+                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0 || pen.LotPicked) StopDrawing();
                             else OpenPause();
                         }
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);

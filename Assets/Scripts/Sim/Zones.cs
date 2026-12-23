@@ -42,6 +42,46 @@ namespace Traffic.Sim
         public int Seed;
         /// <summary>Whether its front is open toward its road. False if another lot lies all along its front, as when homes are zoned behind a row of shops.</summary>
         public bool Fronts = true;
+        /// <summary>
+        /// The building the player picked for it: its place among the models of the lot's zone and
+        /// size (see Footprints), or -1 where the lot's own number chooses. The player asked to
+        /// "click it and pick from a menu or selection of options that fit that zone and size of
+        /// zone". A lot with a building picked for it has that building's level and keeps it: it
+        /// does not build up by itself, since what it built up into would not be what was picked.
+        /// </summary>
+        public int Model = -1;
+
+        /// <summary>Where the models of a zone and a size of lot are kept in Footprints' tables.</summary>
+        public static int Shelf(ZoneKind kind, int size)
+        {
+            return ((int)kind - 1) * 3 + Math.Max(1, Math.Min(size, 3)) - 1;
+        }
+
+        /// <summary>How many buildings there are to choose from for a zone and a size of lot.</summary>
+        public static int Models(ZoneKind kind, int size)
+        {
+            return kind == ZoneKind.None ? 0 : Footprints.Levels[Shelf(kind, size)].Length;
+        }
+
+        /// <summary>The level of one of them: 0 what a lot starts as, 1 and 2 what it builds up into.</summary>
+        public static int LevelOf(ZoneKind kind, int size, int model)
+        {
+            return Footprints.Levels[Shelf(kind, size)][model];
+        }
+
+        /// <summary>Which model stands on the lot at a level: the one picked for it, if that is of this level, or else the one its own number chooses.</summary>
+        public int ModelAt(int level)
+        {
+            if (Model >= 0 && Model < Models(Kind, Size) && LevelOf(Kind, Size, Model) == level) return Model;
+            return Footprints.Pick(Kind, Size, level, Seed);
+        }
+
+        /// <summary>The ground its building covers at a level, in the model's own units (see Footprints.All).</summary>
+        public double[] FootprintAt(int level)
+        {
+            int pick = ModelAt(level);
+            return pick < 0 ? Footprints.At(Kind, Size, level, Seed) : Footprints.All[Shelf(Kind, Size)][pick];
+        }
 
         /// <summary>
         /// Where the building stands and how big it is next to what it would be, at each level it
@@ -84,7 +124,7 @@ namespace Traffic.Sim
         /// <summary>The ground its building covers at one level.</summary>
         public void Building(int level, out double x0, out double y0, out double x1, out double y1)
         {
-            double[] fp = Footprints.At(Kind, Size, level, Seed);
+            double[] fp = FootprintAt(level);
             double unit = UnitAt(level);
             Vec stand = StandAt(level);
             int q = Quarter;
@@ -654,13 +694,71 @@ namespace Traffic.Sim
             foreach (Lot lot in Built)
             {
                 if (lot.I != i || lot.J != j) continue;
+                // A lot with a building picked for it stays as it was picked.
+                if (lot.Model >= 0) return false;
                 lot.Level = Math.Max(0, Math.Min(level, Footprints.Highest(lot.Kind, lot.Size)));
                 return true;
             }
             return false;
         }
 
-        /// <summary>The lots that are built, as text, for saving: zone, square, size, yard, the way each faces, and how built up it is.</summary>
+        /// <summary>
+        /// The lot whose ground takes in a square, building or yard, or null. It looks in Built,
+        /// which Lots() brings up to date: the game calls that after every change to the map.
+        /// </summary>
+        public Lot LotOn(int i, int j)
+        {
+            foreach (Lot lot in Built)
+            {
+                int i0, j0, i1, j1;
+                lot.Squares(out i0, out j0, out i1, out j1);
+                // (Not one whose zoning has been taken away or painted over since the lots were last worked out.)
+                if (i >= i0 && i <= i1 && j >= j0 && j <= j1 && ZoneAt(lot.I, lot.J) == lot.Kind && ZoneAt(i, j) == lot.Kind) return lot;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Pick the building that stands on the lot whose building is on a square: one of the
+        /// models of its zone and size, by its place among them, which also gives the lot that
+        /// model's level; or -1 to hand the choice back to the lot's own number, after which it
+        /// builds up by itself again. False if no building stands there or there is no such model.
+        /// </summary>
+        public bool SetModel(int i, int j, int model)
+        {
+            foreach (Lot lot in Built)
+            {
+                if (lot.I != i || lot.J != j) continue;
+                if (model >= Lot.Models(lot.Kind, lot.Size)) return false;
+                if (model < 0)
+                {
+                    if (lot.Model < 0) return false;
+                    lot.Model = -1;
+                    return true;
+                }
+                if (lot.Model == model) return false;
+                lot.Model = model;
+                lot.Level = Lot.LevelOf(lot.Kind, lot.Size, model);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Take the zoning away from under the lot that takes in a square, building and yard, or
+        /// from the square alone where no building stands on it. Returns how many squares changed.
+        /// </summary>
+        public int ClearZone(int i, int j)
+        {
+            Lot lot = LotOn(i, j);
+            if (lot == null) return SetZone(i, j, i, j, ZoneKind.None);
+            int i0, j0, i1, j1;
+            lot.Squares(out i0, out j0, out i1, out j1);
+            Built.Remove(lot);
+            return SetZone(i0, j0, i1, j1, ZoneKind.None);
+        }
+
+        /// <summary>The lots that are built, as text, for saving: zone, square, size, yard, the way each faces, how built up it is, and the building picked for it.</summary>
         private string LotsText()
         {
             var sb = new StringBuilder();
@@ -668,8 +766,10 @@ namespace Traffic.Sim
             {
                 sb.Append((int)lot.Kind).Append(',').Append(lot.I.ToString(CultureInfo.InvariantCulture)).Append(',').Append(lot.J.ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(lot.Size).Append(',').Append(lot.Deep).Append(',').Append(lot.Quarter);
-                // How built up it is, where it has grown: a drawing whose lots have not saves as it did.
-                if (lot.Level > 0) sb.Append(',').Append(lot.Level);
+                // How built up it is, where it has grown, and the building the player picked, where they did: a drawing
+                // whose lots have neither saves as it did.
+                if (lot.Level > 0 || lot.Model >= 0) sb.Append(',').Append(lot.Level);
+                if (lot.Model >= 0) sb.Append(',').Append(lot.Model);
                 sb.Append(';');
             }
             return sb.ToString();
@@ -684,7 +784,10 @@ namespace Traffic.Sim
                 int kind = int.Parse(f[0], CultureInfo.InvariantCulture), size = int.Parse(f[3], CultureInfo.InvariantCulture), deep = int.Parse(f[4], CultureInfo.InvariantCulture), q = int.Parse(f[5], CultureInfo.InvariantCulture);
                 if (kind < 1 || kind > 3 || size < 1 || size > 3 || deep < 0 || deep > LotDeepest || q < 0 || q > 3) continue;
                 int level = f.Length > 6 ? Math.Max(0, Math.Min(int.Parse(f[6], CultureInfo.InvariantCulture), Footprints.Highest((ZoneKind)kind, size))) : 0;
-                Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Level = level, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
+                int model = f.Length > 7 ? int.Parse(f[7], CultureInfo.InvariantCulture) : -1;
+                if (model < 0 || model >= Lot.Models((ZoneKind)kind, size)) model = -1;
+                else level = Lot.LevelOf((ZoneKind)kind, size, model);
+                Built.Add(new Lot { Kind = (ZoneKind)kind, I = int.Parse(f[1], CultureInfo.InvariantCulture), J = int.Parse(f[2], CultureInfo.InvariantCulture), Size = size, Deep = deep, Level = level, Model = model, Facing = q == 3 ? -Math.PI / 2 : q * (Math.PI / 2) });
             }
         }
 

@@ -183,6 +183,18 @@ namespace Traffic.Lab
             triangles = faces.ToArray();
         }
 
+        /// <summary>
+        /// A small picture of one of the models whose names start a certain way, for a menu: so
+        /// many dots a side, four bytes a dot, rows from the top (see Thumbs). Null with no art,
+        /// or no such model.
+        /// </summary>
+        public static byte[] Picture(string prefix, int index, int dots, int roof, bool sooty)
+        {
+            List<ArtModel> models = Named(prefix);
+            if (index < 0 || index >= models.Count) return null;
+            return sooty ? Thumbs.Render(file, models[index], dots, 0, 0.78, 0.74, 0.68) : Thumbs.Render(file, models[index], dots, roof);
+        }
+
         /// <summary>Every model whose name starts a certain way, such as "car/" or "tree/".</summary>
         public static List<ArtModel> Named(string prefix)
         {

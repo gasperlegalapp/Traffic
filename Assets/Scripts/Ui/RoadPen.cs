@@ -100,6 +100,77 @@ namespace Traffic.Ui
         private bool zoneDrag;
         private int zoneI0, zoneJ0, zoneI1, zoneJ1;
 
+        // A lot picked by a click on its building, with the zone tool or the replace tool: a card beside it then offers
+        // every building that fits its zone and its size. The player asked for that: "once it's placed, we can click it
+        // and pick from a menu or selection of options that fit that zone and size of zone".
+        private bool lotPicked;
+        private int lotI, lotJ;
+
+        /// <summary>The lot picked, or null with none picked (or once it has gone: its zoning taken away, a road laid over it).</summary>
+        public Lot PickedLot
+        {
+            get
+            {
+                if (!lotPicked || map == null || (tool != Zone && tool != Replace)) return null;
+                foreach (Lot lot in map.Built) if (lot.I == lotI && lot.J == lotJ) return lot;
+                return null;
+            }
+        }
+
+        public bool LotPicked => PickedLot != null;
+
+        /// <summary>Give the picked lot one of the buildings of its zone and size, or -1 to let its own number choose and the lot build up by itself again. True if that changed it.</summary>
+        public bool SetLotModel(int model)
+        {
+            if (!LotPicked || !map.SetModel(lotI, lotJ, model)) return false;
+            mapChanges++;
+            stamp++;
+            return true;
+        }
+
+        /// <summary>Take the picked lot away: its zoning, building and yard. True if it went.</summary>
+        public bool RemoveLot()
+        {
+            if (!LotPicked || map.ClearZone(lotI, lotJ) == 0) return false;
+            lotPicked = false;
+            mapChanges++;
+            stamp++;
+            return true;
+        }
+
+        /// <summary>Whether a point is on a road's pavement: there the bulldozer takes the road, and a click is not on a lot.</summary>
+        private bool OnPavement(Vec p)
+        {
+            Vec on;
+            int seg = map.NearestSegment(p, EditableMap.SnapRoad * 1.5, out on);
+            return seg >= 0 && map.Segments[seg].Level >= 0 && Dist(p, on) <= map.Segments[seg].Type.Width / 2 + 1.5;
+        }
+
+        /// <summary>The lot whose ground a point is on, building or yard, or null: none there, or the point is on a road.</summary>
+        private Lot LotUnder(Vec p)
+        {
+            if (map == null || OnPavement(p)) return null;
+            int i, j;
+            EditableMap.SquareAt(p, out i, out j);
+            return map.LotOn(i, j);
+        }
+
+        /// <summary>Whether the bulldozer, at a point, is over zoned ground and not over a road: a press there takes zoning away.</summary>
+        private bool OverZoning(Vec p)
+        {
+            if (map == null || map.Zones.Count == 0 || OnPavement(p)) return false;
+            int i, j;
+            EditableMap.SquareAt(p, out i, out j);
+            return map.ZoneAt(i, j) != ZoneKind.None;
+        }
+
+        private void PickLot(Lot lot)
+        {
+            lotPicked = true;
+            lotI = lot.I;
+            lotJ = lot.J;
+        }
+
         /// <summary>
         /// What the zone tool paints: residential, commercial or industrial squares, or None to
         /// take zoning away. The tool works by dragging out a rectangle of squares.
@@ -530,6 +601,7 @@ namespace Traffic.Ui
             grabNode = grabSegment = -1;
             picked = laneDrag = grabLane = false;
             zoneDrag = false;
+            lotPicked = false;
             countPicked = -1;
             stroke = null;
             strokeTie = -1;
@@ -550,6 +622,11 @@ namespace Traffic.Ui
             if (Picking)
             {
                 picked = false;
+                return;
+            }
+            if (lotPicked)
+            {
+                lotPicked = false;
                 return;
             }
             if (tool == Count)
@@ -583,12 +660,13 @@ namespace Traffic.Ui
         {
             get
             {
-                if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away."
-                    : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue.";
+                if (LotPicked) return "Pick the building for this lot from the card. It stays as picked until you let it grow by itself again.";
+                if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away. A click on a building takes its whole lot."
+                    : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue. Click a building to pick another for its lot.";
                 if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles before the clock runs out. Click a road for another count point.")
                     : "Click a road to count the vehicles that pass that point. Click a count point to pick it.";
-                if (tool == Bulldoze) return "Click a road to remove it.";
-                if (tool == Replace) return "Click a road to change it to the kind chosen.";
+                if (tool == Bulldoze) return "Click a road to remove it. Click a building or a zoned square to take its zoning away, or drag over zoned ground to clear all of it.";
+                if (tool == Replace) return "Click a road to change it to the kind chosen. Click a building to pick another for its lot.";
                 if (tool == Move) return "Drag a point to move it. Drag the middle of a road to bend it, or pull it back straight.";
                 if (tool == Signs) return picked ? "Choose what runs the intersection ahead, or post a speed limit, with the card. Click another lane to pick it."
                     : "Click a lane. The card then sets the sign or light at the intersection it leads to, and the speed limit on its road.";
@@ -652,6 +730,14 @@ namespace Traffic.Ui
             }
             if (tool == Replace)
             {
+                // On a building: pick its lot, and the card offers what could stand there. On a road: change its kind.
+                Lot under = LotUnder(p);
+                lotPicked = false;
+                if (under != null)
+                {
+                    PickLot(under);
+                    return false;
+                }
                 refused = map.TryReplace(p, type, true);
                 return refused == null;
             }
@@ -1320,9 +1406,14 @@ namespace Traffic.Ui
         /// <summary>The button went down with the move tool out. True if it took hold of a point or a road.</summary>
         public bool Press(Vec p)
         {
-            if (tool == Zone && map != null)
+            // The bulldozer over zoned ground, off the road and off any count point, works as the zone tool's Remove does:
+            // let go where it went down it takes the building there with all its lot, or the one square; dragged, a patch.
+            // (The player looked for it there: "i cant destroy zones, just roads".)
+            if (tool == Bulldoze && (!OverZoning(p) || map.CountNear(p, Math.Max(5, Ghost.Pixel * 10)) >= 0)) return false;
+            if ((tool == Zone || tool == Bulldoze) && map != null)
             {
                 // A press starts a rectangle of squares at the square under the pointer; dragging pulls it out.
+                lotPicked = false;
                 EditableMap.SquareAt(p, out zoneI0, out zoneJ0);
                 zoneI1 = zoneI0;
                 zoneJ1 = zoneJ0;
@@ -1390,7 +1481,28 @@ namespace Traffic.Ui
             if (zoneDrag)
             {
                 zoneDrag = false;
-                return map.SetZone(zoneI0, zoneJ0, zoneI1, zoneJ1, zoning) > 0;
+                bool clears = tool == Bulldoze || zoning == ZoneKind.None;
+                bool changed;
+                if (zoneI0 == zoneI1 && zoneJ0 == zoneJ1)
+                {
+                    // A click, not a drag. Taking zoning away, it takes the whole of the lot that is there, since a lot is
+                    // one thing: its building and its yard. Zoning, a click on a building picks its lot, to choose what
+                    // stands on it; painting over buildings takes a drag.
+                    if (clears) changed = map.ClearZone(zoneI0, zoneJ0) > 0;
+                    else
+                    {
+                        Lot lot = map.LotOn(zoneI0, zoneJ0);
+                        if (lot != null)
+                        {
+                            PickLot(lot);
+                            return false;
+                        }
+                        changed = map.SetZone(zoneI0, zoneJ0, zoneI1, zoneJ1, zoning) > 0;
+                    }
+                }
+                else changed = map.SetZone(zoneI0, zoneJ0, zoneI1, zoneJ1, clears ? ZoneKind.None : zoning) > 0;
+                if (changed) mapChanges++;
+                return changed;
             }
             if (laneDrag)
             {
@@ -1656,10 +1768,12 @@ namespace Traffic.Ui
                 }
                 if (Picking) LanePicture();
                 if (tool == Count) CountPicture();
+                LotPicture();
                 return;
             }
+            LotPicture();
             if (tool == Count) CountPicture();
-            else if (tool == Zone) ZonePicture();
+            else if (tool == Zone || zoneDrag) ZonePicture();
             else if (tool == Bulldoze || tool == Replace) OverRoad();
             else if (tool == Move) Handles();
             else if (Picking) LanePicture();
@@ -1773,9 +1887,38 @@ namespace Traffic.Ui
             if (!hasStart) foreach (PlusEnd plus in PlusEnds()) Ghost.Plus(plus.At, PlusSize, hasPointer && Dist(plus.At, pointer) <= PlusSize * 1.25);
         }
 
+        /// <summary>A line round a lot's ground, building and yard.</summary>
+        private void Outline(Lot lot, uint color)
+        {
+            Vec low, high;
+            lot.Ground(out low, out high);
+            Ghost.Stroke(new[] { low, new Vec(high.X, low.Y), high, new Vec(low.X, high.Y), low }, Ghost.AtLeast(0.6, 2.6), color);
+        }
+
+        /// <summary>The picked lot, ringed in white.</summary>
+        private void LotPicture()
+        {
+            Lot lot = PickedLot;
+            if (lot != null) Outline(lot, 0xFFFFFFFF);
+        }
+
         /// <summary>The squares the zone tool is about to paint: the rectangle being dragged out, or the one square under the pointer.</summary>
         private void ZonePicture()
         {
+            bool clears = tool == Bulldoze || zoning == ZoneKind.None;
+            // Not yet dragging, over a building: a click there is on its lot, to take it away or to pick what stands on it.
+            Lot over = zoneDrag ? null : LotUnder(pointer);
+            if (over != null)
+            {
+                if (clears)
+                {
+                    Vec low, high;
+                    over.Ground(out low, out high);
+                    Ghost.Squares(low, high, EditableMap.ZoneSquare, 0);
+                }
+                else if (over != PickedLot) Outline(over, 0xC0FFFFFF);
+                return;
+            }
             int i0, j0, i1, j1;
             if (zoneDrag)
             {
@@ -1791,10 +1934,11 @@ namespace Traffic.Ui
                 j1 = j0;
             }
             double g = EditableMap.ZoneSquare;
-            Ghost.Squares(new Vec((i0 - 0.5) * g, (j0 - 0.5) * g), new Vec((i1 + 0.5) * g, (j1 + 0.5) * g), g, (int)zoning);
+            Ghost.Squares(new Vec((i0 - 0.5) * g, (j0 - 0.5) * g), new Vec((i1 + 0.5) * g, (j1 + 0.5) * g), g, clears ? 0 : (int)zoning);
             if (!zoneDrag) return;
             int across = i1 - i0 + 1, up = j1 - j0 + 1;
-            Note = across + " by " + up + " squares" + (zoning == ZoneKind.None ? ": zoning removed" : " of " + ZoneNames[(int)zoning]);
+            if (across == 1 && up == 1) return;
+            Note = across + " by " + up + " squares" + (clears ? ": zoning removed" : " of " + ZoneNames[(int)zoning]);
         }
 
         public static readonly string[] ZoneNames = { "no zone", "residential", "commercial", "industrial" };
@@ -1802,6 +1946,21 @@ namespace Traffic.Ui
         /// <summary>The road under the pointer, as the bulldozer or the replace tool would leave it.</summary>
         private void OverRoad()
         {
+            // The bulldozer over zoned ground and off the road takes the zoning; the replace tool over a building picks its lot.
+            if (tool == Bulldoze && OverZoning(pointer))
+            {
+                ZonePicture();
+                return;
+            }
+            if (tool == Replace)
+            {
+                Lot lot = LotUnder(pointer);
+                if (lot != null)
+                {
+                    if (lot != PickedLot) Outline(lot, 0xC0FFFFFF);
+                    return;
+                }
+            }
             Vec on;
             int seg = map.NearestSegment(pointer, EditableMap.SnapRoad * 1.5, out on);
             if (seg < 0) return;
