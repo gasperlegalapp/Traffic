@@ -239,6 +239,14 @@ public static class Audit
         });
         jobs.Add(new Job
         {
+            Name = "Pick another building for the lot the pointer is on",
+            Note = "As far as its card of buildings opening.",
+            Bar = Measure("Zones, back, the building", h => { h.To(Tool(road, RoadPen.Zone)); h.Click(); h.Home(); h.Click(); }),
+            Wheel = Measure("right-click, Change this", h => h.Wheel(-1, roadTop)),
+            KeysNow = Measure("Alt and a click", h => { h.Key(); h.Click(); }),
+        });
+        jobs.Add(new Job
+        {
             Name = "A bridge, then back on the ground",
             Bar = Measure("Bridge tile, back, Ground tile, back", h => { h.To(Find(road, DockKind.Height, 1)); h.Click(); h.Home(); h.To(Find(road, DockKind.Height, 0)); h.Click(); h.Home(); }),
             KeysNow = Measure("Page Up, then Page Down (or Shift and the wheel)", h => h.Key(2)),

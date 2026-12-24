@@ -151,9 +151,9 @@ internal static class Reach
         b.Append("<h1>How far the pointer goes to change tools</h1>\n");
         b.Append("<p>A 1920 by 1080 screen, which the game's interface lays out as 1689 by 950 units; distances below are in those units. The work is in the middle of the screen and the tools are at the bottom of it, so every change of tool is a trip down and a trip back.</p>\n");
         b.Append("<div class='nums'>"
-            + "<div class='num'><b>" + Px(barPx) + "</b><span>pointer travel for the eight jobs below, by toolbar (" + N(barS, "0.0") + " s, " + N(barClicks, "0") + " clicks)</span></div>"
+            + "<div class='num'><b>" + Px(barPx) + "</b><span>pointer travel for the nine jobs below, by toolbar (" + N(barS, "0.0") + " s, " + N(barClicks, "0") + " clicks)</span></div>"
             + "<div class='num'><b>" + Px(wheelPx) + "</b><span>the same jobs with the mouse alone now, using the wheel where it has the tool (" + N(wheelS, "0.0") + " s, " + N(wheelClicks, "0") + " clicks)</span></div>"
-            + "<div class='num'><b>" + Px(nowPx) + "</b><span>with the keys there are now (" + N(nowS, "0.0") + " s); with the keys there were, " + Px(werePx) + " and " + N(wereS, "0.0") + " s, because five of the eight had no key</span></div></div>\n");
+            + "<div class='num'><b>" + Px(nowPx) + "</b><span>with the keys there are now (" + N(nowS, "0.0") + " s); with the keys there were, " + Px(werePx) + " and " + N(wereS, "0.0") + " s, because six of the nine had no key</span></div></div>\n");
         b.Append("<h2>Before: every tool is at the bottom of the screen</h2>\n" + Screen(before.ToString(), null));
         b.Append("<h2>Now: a right-click (or the space bar) brings the tools to the pointer</h2>\n" + Screen(now.ToString(), s => wheel.Draw(s, res.X + res.W / 2, res.Y + res.H / 2)));
         b.Append("<h2>Job by job</h2>\n<table><tr><th style='width:230px'>What the player wants</th><th>Mouse on the toolbar (the only way with the mouse, before)</th><th>Mouse on the wheel (new)</th><th>Keys, before</th><th>Keys, now</th></tr>\n");
@@ -162,7 +162,7 @@ internal static class Reach
             b.Append("<tr><td><b>" + System.Net.WebUtility.HtmlEncode(j.Name) + "</b>" + (j.Note.Length > 0 ? "<br><span>" + System.Net.WebUtility.HtmlEncode(j.Note) + "</span>" : "") + "</td>"
                 + Cell(j.Bar, false) + Cell(j.Wheel, j.Wheel != null) + Cell(j.KeysWere, false) + Cell(j.KeysNow, j.KeysWere == null) + "</tr>\n");
         }
-        b.Append("<tr class='sum'><td>All eight</td><td>" + N(barS, "0.0") + " s &middot; " + Px(barPx) + "</td><td>" + N(wheelS, "0.0") + " s &middot; " + Px(wheelPx) + "</td><td>" + N(wereS, "0.0") + " s &middot; " + Px(werePx) + "</td><td>" + N(nowS, "0.0") + " s &middot; " + Px(nowPx) + "</td></tr></table>\n");
+        b.Append("<tr class='sum'><td>All nine</td><td>" + N(barS, "0.0") + " s &middot; " + Px(barPx) + "</td><td>" + N(wheelS, "0.0") + " s &middot; " + Px(wheelPx) + "</td><td>" + N(wereS, "0.0") + " s &middot; " + Px(werePx) + "</td><td>" + N(nowS, "0.0") + " s &middot; " + Px(nowPx) + "</td></tr></table>\n");
         b.Append("<p style='margin-top:14px'><b>How this was worked out.</b> Clicks, keys and distances are exact: they come from the same layout code the game draws its toolbar with, averaged over fifteen places the pointer might be working at. "
             + "The seconds are estimates, not timings of a person: pointing takes " + N(Audit.FittsA, "0.0#") + " + " + N(Audit.FittsB, "0.0#") + " &times; log2(distance / size + 1) seconds (Fitts's law), a click " + N(Audit.ClickTime, "0.0#") + " s and a key " + N(Audit.KeyTime, "0.0#") + " s. "
             + "The click that does the work itself (lays the road, knocks it down) is the same every way and is left out, and so is the time spent deciding. "

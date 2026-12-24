@@ -246,9 +246,10 @@ internal static class Program
         string artAt = Path.Combine(AppContext.BaseDirectory, "../../../../../Assets/Resources/Art/models.bytes");
         if (File.Exists(artAt)) art = Traffic.Art.ArtFile.Read(File.ReadAllBytes(artAt));
         string[] shelves = { "", "res/", "com/", "ind/" };
+        LotCard sampleCard = null;
         for (int i = 0; i < 3; i++)
         {
-            var card = new LotCard { Kind = (ZoneKind)(i + 1), Size = i == 2 ? 2 : 1, Model = i == 1 ? 7 : -1, Shown = i == 1 ? 7 : i == 0 ? 3 : 1, Roof = i == 0 ? 3 : 0 };
+            var card = sampleCard = new LotCard { Kind = (ZoneKind)(i + 1), Size = i == 2 ? 2 : 1, Model = i == 1 ? 7 : -1, Shown = i == 1 ? 7 : i == 0 ? 3 : 1, Roof = i == 0 ? 3 : 0 };
             if (art != null)
             {
                 card.Pictures = (kind, size, model, roof, dots) =>
@@ -262,9 +263,20 @@ internal static class Program
             card.Layout(i * 420 - 60, 280, w, cardsHigh);
             card.Draw(s, i == 0 ? 96 : -1, i == 0 ? 80 + 60 : -1);
         }
+        // The wheel of tools, opened over a street, over a house, and over a shop with the pointer on the middle.
+        const double wheelsHigh = 300;
+        s.OffsetY = cardsTop + cardsHigh;
+        s.Html.Append("<div style='left:0;top:" + s.OffsetY + "px;width:" + w + "px;height:" + wheelsHigh + "px;background:#7da566'></div>\n");
+        for (int i = 0; i < 3; i++)
+        {
+            var ring = new Wheel { Tool = RoadPen.Road, Like = Wheel.Picture(RoadType.ById("s2")), Pictures = sampleCard.Pictures, Roof = 3 };
+            if (i > 0) ring.Lot = new Lot { Kind = i == 1 ? ZoneKind.Residential : ZoneKind.Commercial, Size = 1, Level = 0, Model = i == 1 ? 3 : 9 };
+            ring.OpenAt(210 + i * 430, 150, w, wheelsHigh);
+            ring.Draw(s, i == 2 ? ring.X : -1, i == 2 ? ring.Y : -1);
+        }
         string backdrop = "<div style='left:0;top:" + scenesTop + "px;width:" + w + "px;height:" + scenesHigh + "px;background:#dfe6dc'></div>\n";
         string page = "<!doctype html><meta charset='utf-8'><style>body{margin:0;font-family:Arial,'Liberation Sans',sans-serif}div,img{position:absolute;box-sizing:border-box}</style>\n"
-            + "<div style='position:relative;width:" + w + "px;height:" + (states.Length * h + 130 + scenesHigh + cardsHigh) + "px'>\n" + backdrop + s.Html + scenes + "</div>";
+            + "<div style='position:relative;width:" + w + "px;height:" + (states.Length * h + 130 + scenesHigh + cardsHigh + wheelsHigh) + "px'>\n" + backdrop + s.Html + scenes + "</div>";
         File.WriteAllText(args.Length > 0 ? args[0] : "toolbar.html", page);
         // A second file, if asked for: how far the pointer has to go to change tools, before and now.
         if (args.Length > 1)

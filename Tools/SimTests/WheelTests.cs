@@ -112,6 +112,53 @@ namespace Traffic.Tests
         }
 
         [Test]
+        public void OverABuildingTheMiddlePicksItsLotWhateverToolIsOut()
+        {
+            const double Sq = EditableMap.ZoneSquare;
+            var map = new EditableMap();
+            Assert.IsNull(map.TryAdd(P(-20 * Sq, 0), P(20 * Sq, 0), RoadType.ById("s2"), true));
+            map.SetZone(-8, 1, 8, 1, ZoneKind.Residential);
+            map.SetZone(-8, -1, 8, -1, ZoneKind.Commercial);
+            Lot shop = map.Lots().Find(l => l.Kind == ZoneKind.Commercial);
+            string before = map.Serialize();
+            for (int tool = 0; tool < Dock.ToolNames.Length; tool++)
+            {
+                var pen = new RoadPen { Map = map, Type = RoadType.ById("s2"), Tool = tool, Zoning = ZoneKind.None };
+                pen.Hover(shop.Middle, 0.4);
+                // On the street it is the road's turn, as near the houses as it is; on open ground there is nothing to change.
+                Assert.IsNull(pen.LotAt(P(shop.Middle.X, 0)));
+                Assert.IsFalse(pen.TakeLot(P(shop.Middle.X, 0)));
+                Assert.IsFalse(pen.TakeLot(P(0, 6 * Sq)));
+                Assert.AreEqual(tool, pen.Tool);
+                // On the building: its lot is picked, so its card opens, and nothing on the map has changed.
+                Lot under = pen.LotAt(shop.Middle);
+                Assert.IsTrue(under != null && under.I == shop.I && under.J == shop.J);
+                Assert.IsTrue(pen.TakeLot(shop.Middle));
+                Assert.IsTrue(pen.LotPicked, Dock.ToolNames[tool]);
+                Assert.AreSame(under, pen.PickedLot);
+                Assert.AreEqual(tool == RoadPen.Replace ? RoadPen.Replace : RoadPen.Zone, pen.Tool);
+                // Remove was in hand: it is not any more, or the next click would clear a lot.
+                if (pen.Tool == RoadPen.Zone) Assert.AreEqual(ZoneKind.Commercial, pen.Zoning);
+                Assert.AreEqual(before, map.Serialize());
+            }
+            // A road half drawn is let go of.
+            var drawing = new RoadPen { Map = map, Type = RoadType.ById("s2") };
+            string refused;
+            drawing.Hover(P(0, 10 * Sq), 0.4);
+            drawing.Click(P(0, 10 * Sq), out refused);
+            Assert.IsTrue(drawing.Busy);
+            Assert.IsTrue(drawing.TakeLot(shop.Middle));
+            Assert.IsFalse(drawing.Busy);
+            // And on the wheel itself: the middle is the building, before the road beside it.
+            var wheel = new Wheel { Lot = shop, Like = Wheel.Picture(RoadType.ById("s2")) };
+            wheel.OpenAt(800, 400, Audit.ScreenW, 700);
+            Assert.AreEqual(WheelKind.Lot, wheel.ItemAt(805, 396).Kind);
+            Assert.AreEqual(WheelKind.Tool, wheel.ItemAt(800, 400 - Wheel.Ry).Kind);
+            wheel.Shut();
+            Assert.IsNull(wheel.Lot);
+        }
+
+        [Test]
         public void TheWheelAndTheKeysAreLessWorkThanTheToolbar()
         {
             foreach (Job job in Audit.Jobs())

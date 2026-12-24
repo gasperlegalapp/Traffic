@@ -164,6 +164,30 @@ namespace Traffic.Ui
             return map.ZoneAt(i, j) != ZoneKind.None;
         }
 
+        /// <summary>The lot whose building or yard is at a spot, or null: what "change this" on the wheel would pick.</summary>
+        public Lot LotAt(Vec p)
+        {
+            return LotUnder(p);
+        }
+
+        /// <summary>
+        /// Pick the lot at a spot whatever tool is out, so that its card opens: the zone tool is
+        /// taken up with that lot's zone in hand (or the replace tool kept, which picks lots as
+        /// well). False where there is no building.
+        /// </summary>
+        public bool TakeLot(Vec p)
+        {
+            Lot lot = LotUnder(p);
+            if (lot == null) return false;
+            if (tool != Zone && tool != Replace) Tool = Zone;
+            else Cancel();
+            // With the lot's own zone in hand a click afterwards never clears or repaints by surprise.
+            if (tool == Zone) Zoning = lot.Kind;
+            PickLot(lot);
+            stamp++;
+            return true;
+        }
+
         private void PickLot(Lot lot)
         {
             lotPicked = true;

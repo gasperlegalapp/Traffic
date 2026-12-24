@@ -151,6 +151,16 @@ namespace Traffic.Ui
             return None;
         }
 
+        /// <summary>
+        /// The picture of one building, on the card or in the middle of the wheel. A house from
+        /// the kit is shown with its lot's own roof; nothing else has one to change.
+        /// </summary>
+        public static void DrawModel(ISurface s, Func<ZoneKind, int, int, int, int, byte[]> make, ZoneKind kind, int size, int model, int lotRoof, double px, double py, double across)
+        {
+            int roof = kind == ZoneKind.Residential && Footprints.Kit[Lot.Shelf(kind, size)][model] ? lotRoof : 0;
+            s.Picture("lot/" + (int)kind + "/" + size + "/" + model + "/" + roof, Dots, () => make(kind, size, model, roof, Dots), px, py, across);
+        }
+
         public void Draw(ISurface s, double mouseX, double mouseY)
         {
             int over = ItemAt(mouseX, mouseY);
@@ -158,19 +168,12 @@ namespace Traffic.Ui
             string across = Size == 1 ? "1 SQUARE ACROSS" : Size + " SQUARES ACROSS";
             s.Text(Dock.ZoneTitles[(int)Kind].ToUpperInvariant() + " LOT  ·  " + across, x + Pad, y + 9, Wide - 2 * Pad, 14, 10, true, 0, Dock.Dim);
             foreach (Heading h in headings) s.Text(h.Text, x + Pad, y + h.Y, Wide - 2 * Pad, 18, 12, true, 0, Dock.Light);
-            int shelf = Lot.Shelf(Kind, Size);
             foreach (Tile t in tiles)
             {
                 double tx = x + t.X, ty = y + t.Y;
                 bool here = t.Model == Shown;
                 s.Fill(tx, ty, TileW, TileW, 10, over == t.Model ? Dock.Hover : Dock.Lift);
-                // A house from the kit is shown with this lot's own roof; nothing else has one to change.
-                int roof = Kind == ZoneKind.Residential && Footprints.Kit[shelf][t.Model] ? Roof : 0;
-                int model = t.Model;
-                ZoneKind kind = Kind;
-                int size = Size;
-                Func<ZoneKind, int, int, int, int, byte[]> make = Pictures;
-                if (make != null) s.Picture("lot/" + (int)kind + "/" + size + "/" + model + "/" + roof, Dots, () => make(kind, size, model, roof, Dots), tx + 3, ty + 3, TileW - 6);
+                if (Pictures != null) DrawModel(s, Pictures, Kind, Size, t.Model, Roof, tx + 3, ty + 3, TileW - 6);
                 else s.Text((t.Model + 1).ToString(), tx, ty, TileW, TileW, 16, true, 1, Dock.Light);
                 if (here) s.Stroke(tx, ty, TileW, TileW, 10, 2.5, Dock.Accent);
                 // Its name, under it: a little wider than the picture, since the gap beside it is free.

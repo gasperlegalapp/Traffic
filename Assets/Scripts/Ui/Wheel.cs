@@ -3,9 +3,9 @@ using Traffic.Sim;
 
 namespace Traffic.Ui
 {
-    public enum WheelKind { None, Tool, Zone, Like, Shut }
+    public enum WheelKind { None, Tool, Zone, Like, Lot, Shut }
 
-    /// <summary>One thing on the wheel: a tool, a zone to paint, or the road under the pointer.</summary>
+    /// <summary>One thing on the wheel: a tool, a zone to paint, or the road or the building under the pointer.</summary>
     public struct WheelItem
     {
         public WheelKind Kind;
@@ -20,7 +20,8 @@ namespace Traffic.Ui
     /// opens where the pointer is (a right-click with nothing in hand, or the space bar) and a
     /// tool is picked by which way the pointer then moves, not by landing on a button: each tool
     /// owns an eighth of the ground round the middle, so a short push that way and a click is
-    /// enough. Where it opened over a road, the middle offers that road's own kind.
+    /// enough. Where it opened over a road, the middle offers that road's own kind; over a
+    /// building, it offers the other buildings that could stand there.
     /// The owner sets the fields, calls OpenAt, then Draw, and asks ItemAt what a click landed on.
     /// </summary>
     public sealed class Wheel
@@ -55,6 +56,14 @@ namespace Traffic.Ui
         public int Tool, Zoning;
         /// <summary>The road the wheel was opened over, or null: the middle then offers to build more of it.</summary>
         public DockRoad Like;
+        /// <summary>
+        /// The lot whose building the wheel was opened over, or null: the middle then shows that
+        /// building and offers to change it (the player asked to "put picking on the wheel").
+        /// </summary>
+        public Lot Lot;
+        /// <summary>Which roof that lot's building has, and how to draw a building: as LotCard has them.</summary>
+        public int Roof;
+        public Func<ZoneKind, int, int, int, int, byte[]> Pictures;
 
         /// <summary>
         /// Open round a point, kept whole on a screen of the given size and clear of whatever
@@ -72,6 +81,7 @@ namespace Traffic.Ui
         {
             Open = false;
             Like = null;
+            Lot = null;
         }
 
         /// <summary>Where a button of the ring is drawn.</summary>
@@ -86,10 +96,10 @@ namespace Traffic.Ui
             return item;
         }
 
-        /// <summary>The middle: the road under the pointer if there was one, and otherwise a way out.</summary>
+        /// <summary>The middle: the building or the road under the pointer if there was one, and otherwise a way out.</summary>
         public WheelItem Middle()
         {
-            return new WheelItem { Kind = Like != null ? WheelKind.Like : WheelKind.Shut, X = X - MiddleW / 2, Y = Y - MiddleH / 2, W = MiddleW, H = MiddleH };
+            return new WheelItem { Kind = Lot != null ? WheelKind.Lot : Like != null ? WheelKind.Like : WheelKind.Shut, X = X - MiddleW / 2, Y = Y - MiddleH / 2, W = MiddleW, H = MiddleH };
         }
 
         /// <summary>
@@ -144,7 +154,15 @@ namespace Traffic.Ui
             }
             WheelItem mid = Middle();
             bool midHot = over.Kind == mid.Kind;
-            if (Like != null)
+            if (Lot != null)
+            {
+                s.Fill(mid.X, mid.Y, mid.W, mid.H, 16, midHot ? Dock.Accent : Panel);
+                s.Stroke(mid.X, mid.Y, mid.W, mid.H, 16, 1, Edge);
+                const double across = 44;
+                if (Pictures != null) LotCard.DrawModel(s, Pictures, Lot.Kind, Lot.Size, Lot.ModelAt(Lot.Level), Roof, mid.X + (mid.W - across) / 2, mid.Y + 3, across);
+                s.Text("Change this", mid.X, mid.Y + 48, mid.W, 16, 11, true, 1, midHot ? Dock.Ink : Dock.Light);
+            }
+            else if (Like != null)
             {
                 s.Fill(mid.X, mid.Y, mid.W, mid.H, 16, midHot ? Dock.Accent : Panel);
                 s.Stroke(mid.X, mid.Y, mid.W, mid.H, 16, 1, Edge);

@@ -284,8 +284,7 @@ namespace Traffic.Lab
                     lotCard.Model = lot.Picked ? lot.Model : -1;
                     lotCard.Shown = lot.ModelAt(lot.Level);
                     lotCard.Roof = (lot.Seed >> 4) % ArtKit.RoofSchemes;
-                    if (lotCard.Pictures == null)
-                        lotCard.Pictures = (kind, size, model, roof, dots) => ArtKit.Picture(ZoneView.Prefix[(int)kind] + size + "/", model, dots, roof, kind == ZoneKind.Industrial);
+                    lotCard.Pictures = LotPicture;
                     lotCard.Layout(spot.x / scale, (Screen.height - spot.y) / scale, w, (float)dock.Top - 8);
                     if (e.type == EventType.Repaint) lotCard.Draw(surface, mouse.x, mouse.y);
                     if (e.type == EventType.MouseDown && e.button == 0 && lotCard.Contains(mouse.x, mouse.y))
@@ -417,6 +416,12 @@ namespace Traffic.Lab
             return t;
         }
 
+        /// <summary>One building drawn small, for the card and for the middle of the wheel.</summary>
+        private static byte[] LotPicture(ZoneKind kind, int size, int model, int roof, int dots)
+        {
+            return ArtKit.Picture(ZoneView.Prefix[(int)kind] + size + "/", model, dots, roof, kind == ZoneKind.Industrial);
+        }
+
         /// <summary>Open the wheel at a place on the screen (in pixels), unless that is over a panel.</summary>
         private void OpenWheel(Vector2 pixel, float scale)
         {
@@ -424,6 +429,10 @@ namespace Traffic.Lab
             Vec p;
             if (!building || !GroundAt(pixel, out p)) return;
             wheelAt = p;
+            // Over a building the middle offers to change it; on a road, or beside one with nothing built, more of that road.
+            wheel.Lot = pen.LotAt(p);
+            if (wheel.Lot != null) wheel.Roof = (wheel.Lot.Seed >> 4) % ArtKit.RoofSchemes;
+            wheel.Pictures = LotPicture;
             RoadType kind = pen.KindAt(p);
             wheel.Like = kind != null ? Wheel.Picture(kind) : null;
             wheel.OpenAt(pixel.x / scale, pixel.y / scale, Screen.width / scale, dock.Top - 8);
@@ -445,7 +454,20 @@ namespace Traffic.Lab
                 case WheelKind.Like:
                     MoreOf(wheelAt);
                     break;
+                case WheelKind.Lot:
+                    ChangeLot(wheelAt);
+                    break;
             }
+        }
+
+        /// <summary>Pick the lot at a place, so that the card of buildings opens beside it. False if nothing is built there.</summary>
+        private bool ChangeLot(Vec p)
+        {
+            int tool = pen.Tool;
+            if (!pen.TakeLot(p)) return false;
+            // (Where the zone tool had to be taken up for it, that has its own sound.)
+            if (pen.Tool == tool) sound.Ui("snap");
+            return true;
         }
 
         /// <summary>Take up the road tool with the kind of the road at a place, and light its tile on the toolbar if it has one.</summary>
@@ -1196,9 +1218,9 @@ namespace Traffic.Lab
                         // on a point or a road takes hold of it; any other press is a click, there and then.
                         if (building && e.alt)
                         {
-                            // Alt and a click on a road: build more of its kind.
+                            // Alt and a click does what the middle of the wheel does: on a building, change it; on a road, build more of its kind.
                             Vec at;
-                            if (GroundAt(pixel, out at)) MoreOf(at);
+                            if (GroundAt(pixel, out at) && !ChangeLot(at)) MoreOf(at);
                             swallowUp = true;
                             break;
                         }
