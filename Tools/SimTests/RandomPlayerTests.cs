@@ -26,6 +26,74 @@ namespace Traffic.Tests
             return new Vec(x, y);
         }
 
+        /// <summary>
+        /// Roads drawn at random over a random town, with undo and redo pressed in the middle of
+        /// them: the road stays in hand, and the same click again lays exactly the same stretch.
+        /// Undoing roads older than the one in hand keeps that in hand too, and it can be drawn on.
+        /// </summary>
+        [Test]
+        public void UndoInTheMiddleOfARoad([Range(1, 6)] int seed)
+        {
+            var rng = new Random(seed * 77);
+            EditableMap town = Town(seed, 40);
+            var pen = new RoadPen { Map = town, Type = RoadType.ById("s2"), Limited = true };
+            string no;
+            int stretches = 0, after = 0;
+            for (int road = 0; road < 25; road++)
+            {
+                pen.Cancel();
+                pen.Type = RoadType.Toolbar[rng.Next(RoadType.Toolbar.Length)];
+                pen.Shape = rng.Next(3) == 0 ? RoadPen.Curve : RoadPen.Straight;
+                var past = new List<string> { pen.Map.Serialize() };
+                var ends = pen.Map.LaneEnds();
+                Vec p = ends.Count > 0 && rng.Next(2) == 0 ? ends[rng.Next(ends.Count)].At : pen.Map.Nodes.Count > 0 && rng.Next(2) == 0 ? pen.Map.Nodes[rng.Next(pen.Map.Nodes.Count)] : P(rng.Next(-30, 31) * Sq, rng.Next(-30, 31) * Sq);
+                pen.Hover(p, 0.6);
+                pen.Click(p, out no);
+                for (int c = 0; c < 4; c++)
+                {
+                    p = P(p.X + rng.Next(-8, 9) * Sq, p.Y + rng.Next(-8, 9) * Sq);
+                    string what = "seed " + seed + " road " + road + " click " + c, before = pen.Map.Serialize();
+                    pen.Hover(p, 0.6);
+                    if (!pen.Click(p, out no)) continue;
+                    stretches++;
+                    string laid = pen.Map.Serialize();
+                    past.Add(laid);
+                    pen.ChangeTo(EditableMap.Parse(before, pen.Map));
+                    Assert.IsTrue(pen.Busy, what);
+                    Assert.AreEqual(before, pen.Map.Serialize(), what);
+                    if (rng.Next(2) == 0) pen.ChangeTo(EditableMap.Parse(laid, pen.Map));
+                    else
+                    {
+                        pen.Hover(p, 0.6);
+                        Assert.IsTrue(pen.Click(p, out no), what + ": " + no);
+                    }
+                    Assert.IsTrue(pen.Busy, what);
+                    Assert.AreEqual(laid, pen.Map.Serialize(), what);
+                }
+                // A new road started where this one was, and all of this one undone under it.
+                pen.Cancel();
+                pen.Hover(p, 0.6);
+                pen.Click(p, out no);
+                for (int k = past.Count - 2; k >= 0; k--)
+                {
+                    pen.ChangeTo(EditableMap.Parse(past[k], pen.Map));
+                    Assert.IsTrue(pen.Busy);
+                    pen.Hover(P(p.X + 6 * Sq, p.Y), 0.6);
+                }
+                for (int c = 0; c < 3; c++)
+                {
+                    p = P(p.X + rng.Next(-6, 7) * Sq, p.Y + rng.Next(-6, 7) * Sq);
+                    pen.Hover(p, 0.6);
+                    if (pen.Click(p, out no)) after++;
+                }
+                string now = pen.Map.Serialize();
+                pen.Map.ToWorld();
+                Assert.AreEqual(now, EditableMap.Parse(now, Edge).Serialize(), "seed " + seed + " road " + road);
+            }
+            Assert.Greater(stretches, 10);
+            Assert.Greater(after, 5);
+        }
+
         /// <summary>One town, built by so many random actions. Fails the test at the first thing that goes wrong.</summary>
         private static EditableMap Town(int seed, int steps)
         {

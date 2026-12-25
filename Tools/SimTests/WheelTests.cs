@@ -238,11 +238,6 @@ namespace Traffic.Tests
                 Assert.IsTrue(pen.Click(third, out no), no);
                 Assert.IsFalse(pen.LotPicked);
                 made.Add(pen.Map.Serialize());
-                // Going back to a map with other roads lets go of what is in hand.
-                if (shape == RoadPen.Roundabout) pen.Click(P(-14 * Sq, 14 * Sq), out no);
-                Assert.IsTrue(pen.Busy);
-                pen.ChangeTo(new EditableMap());
-                Assert.IsFalse(pen.Busy);
             }
             Assert.AreEqual(made[0], made[1]);
         }

@@ -266,21 +266,102 @@ namespace Traffic.Ui
         }
 
         /// <summary>
-        /// Go over to an earlier or later copy of the map: undo and redo. A road half drawn is kept
-        /// if the roads are the same in both, as when it is a choice of building that is undone;
-        /// otherwise what it starts from may not be there any more, and it is let go of.
+        /// Go over to an earlier or later copy of the map: undo and redo. A road half drawn stays in
+        /// hand (the player: "keep my half-drawn road when i undo a road too"). If it is the last
+        /// stretch of that very road that is undone, the road is in hand from where that stretch
+        /// began, just as it was before the click that laid it; put back, from where it ended.
+        /// If it is anything else, the road starts from where it did, and if what it was started
+        /// from has gone, from the ground there.
         /// </summary>
         public void ChangeTo(EditableMap copy)
         {
-            if (!hasStart || map == null || !map.SameRoads(copy))
+            if (!hasStart || map == null)
             {
                 Map = copy;
                 return;
             }
+            string now = map.RoadsText(), then = copy.RoadsText();
+            EditableMap old = map;
             map = copy;
             mapChanges++;
+            grabNode = grabSegment = -1;
+            picked = laneDrag = grabLane = zoneDrag = pressed = false;
             lotPicked = false;
+            countPicked = -1;
             stamp++;
+            if (now == then) return;
+            if (laid > 0 && trail[laid - 1].To == now && trail[laid - 1].From == then) TakeUp(trail[--laid].Before);
+            else if (laid < trail.Count && trail[laid].From == now && trail[laid].To == then) TakeUp(trail[laid++].After);
+            else if (shape != Roundabout) StartAgain(old);
+        }
+
+        /// <summary>Everything about the road in hand that a click changes: where it starts, and what from.</summary>
+        private struct Hand
+        {
+            public Vec Start;
+            public bool HasFlow, HasAim, OwnAim, LaneStart, Turned;
+            public double Flow, Aim, LaneFlow;
+            public int FromLane, FromLanes, StrokeTie, Shape;
+            public RoadType Stroke, Chosen;
+        }
+
+        /// <summary>A stretch laid of the road in hand: the roads of the map and the hand, before the click that laid it and after.</summary>
+        private struct Stretch
+        {
+            public string From, To;
+            public Hand Before, After;
+        }
+
+        // The stretches of the road in hand, for undo and redo, and how many of them are laid just now.
+        private readonly List<Stretch> trail = new List<Stretch>();
+        private int laid;
+
+        private Hand InHandNow()
+        {
+            return new Hand
+            {
+                Start = start, HasFlow = hasFlow, HasAim = hasAim, OwnAim = ownAim, LaneStart = laneStart, Turned = turned, Flow = flow, Aim = aim, LaneFlow = laneFlow,
+                FromLane = fromLane, FromLanes = fromLanes, StrokeTie = strokeTie, Shape = shape, Stroke = stroke, Chosen = chosen
+            };
+        }
+
+        private void TakeUp(Hand hand)
+        {
+            start = hand.Start;
+            hasFlow = hand.HasFlow;
+            flow = hand.Flow;
+            // Which way a curve was pointed only means something to a curve.
+            hasAim = hand.HasAim && hand.Shape == shape;
+            ownAim = hand.OwnAim && hand.Shape == shape;
+            aim = hand.Aim;
+            laneStart = hand.LaneStart;
+            laneFlow = hand.LaneFlow;
+            turned = hand.Turned;
+            fromLane = hand.FromLane;
+            fromLanes = hand.FromLanes;
+            // Another kind of road picked on the toolbar since then is what the player wants now.
+            stroke = hand.Chosen == chosen ? hand.Stroke : null;
+            strokeTie = stroke != null ? hand.StrokeTie : -1;
+        }
+
+        /// <summary>The map has changed under a road half drawn: keep what is still true of where it starts, and forget the rest.</summary>
+        private void StartAgain(EditableMap old)
+        {
+            if (fromLane >= 0)
+            {
+                // Started from one lane at the end of a road: if that lane is still there to build on, nothing has changed.
+                foreach (EditableMap.LaneEnd end in map.LaneEnds())
+                {
+                    if (end.Leaving && end.Lane == fromLane && end.Lanes == fromLanes && Dist(end.Node, start) < 0.01 && Math.Cos(end.Heading - flow) > 0.999) return;
+                }
+            }
+            else if (old.SameStart(start, map)) return;
+            fromLane = strokeTie = -1;
+            stroke = null;
+            laneStart = false;
+            turned = false;
+            start = map.SnapTo(start).Point;
+            hasFlow = map.FlowAt(start, out flow);
         }
 
         public int Tool
@@ -657,6 +738,8 @@ namespace Traffic.Ui
             stroke = null;
             strokeTie = -1;
             pressed = false;
+            trail.Clear();
+            laid = 0;
             stamp++;
         }
 
@@ -820,6 +903,8 @@ namespace Traffic.Ui
             {
                 start = end;
                 hasStart = true;
+                trail.Clear();
+                laid = 0;
                 hasAim = false;
                 ownAim = false;
                 laneStart = false;
@@ -886,6 +971,7 @@ namespace Traffic.Ui
             Vec[] built;
             List<Vec> meets;
             // Built on from a lane, or ended on one lane's ring: the road starts or ends where that lane is.
+            var stretch = new Stretch { From = map.RoadsText(), Before = InHandNow() };
             refused = AddRoute(end, curved, via, true, out built, out meets);
             if (refused != null) return false;
             turned = routeTurned;
@@ -902,6 +988,11 @@ namespace Traffic.Ui
             hasAim = false;
             ownAim = false;
             start = asPointed ? map.SnapTo(end).Point : arrived;
+            stretch.To = map.RoadsText();
+            stretch.After = InHandNow();
+            trail.RemoveRange(laid, trail.Count - laid);
+            trail.Add(stretch);
+            laid++;
             return true;
         }
 

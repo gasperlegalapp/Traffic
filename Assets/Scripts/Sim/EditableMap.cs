@@ -4739,6 +4739,44 @@ namespace Traffic.Sim
             return sb.ToString();
         }
 
+        /// <summary>The points and roads of the map as text, whatever is zoned, built or counted beside them: two maps with the same have the same roads.</summary>
+        public string RoadsText()
+        {
+            var sb = new StringBuilder();
+            RoadsText(sb);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Whether what a new road would start from at a point is the same in another copy of the
+        /// map: open ground in both, or roads of the same kinds running the same ways there. What
+        /// those roads do further off does not count.
+        /// </summary>
+        public bool SameStart(Vec p, EditableMap other)
+        {
+            return StartText(p) == other.StartText(p);
+        }
+
+        private string StartText(Vec p)
+        {
+            Snap snap = SnapTo(p);
+            var roads = new List<string>();
+            foreach (double heading in HeadingsAt(p)) roads.Add((int)Math.Round(Math.Cos(heading) * 50) + "," + (int)Math.Round(Math.Sin(heading) * 50));
+            if (snap.Node >= 0)
+            {
+                // The headings are in the order of the roads at the point: give each its kind, and which of its ends this is.
+                int k = 0;
+                foreach (EditSegment s in Segments) if (s.A == snap.Node || s.B == snap.Node) roads[k++] += "," + s.Type.Id + "," + s.Lanes + "," + s.Mph + "," + s.Level + (s.A == snap.Node ? ",a" + s.LaneAtA : ",b" + s.LaneAtB);
+                roads.Sort(string.CompareOrdinal);
+            }
+            else if (snap.Segment >= 0)
+            {
+                EditSegment s = Segments[snap.Segment];
+                roads.Add(s.Type.Id + "," + s.Lanes + "," + s.Mph + "," + s.Level);
+            }
+            return (snap.Node >= 0 ? "point " : snap.Segment >= 0 ? "road " : "ground ") + string.Join(";", roads);
+        }
+
         /// <summary>The points and roads of the map as text: the first two parts of what is saved.</summary>
         private void RoadsText(StringBuilder sb)
         {
@@ -4763,15 +4801,6 @@ namespace Traffic.Sim
                 if (s.LaneAtB != 0) sb.Append(",LB:").Append(s.LaneAtB);
                 sb.Append(';');
             }
-        }
-
-        /// <summary>Whether another map has just the same roads as this one, whatever is zoned, built or counted beside them.</summary>
-        public bool SameRoads(EditableMap other)
-        {
-            StringBuilder mine = new StringBuilder(), theirs = new StringBuilder();
-            RoadsText(mine);
-            other.RoadsText(theirs);
-            return mine.ToString() == theirs.ToString();
         }
 
         /// <summary>
