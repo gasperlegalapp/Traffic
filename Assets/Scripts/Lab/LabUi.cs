@@ -463,10 +463,8 @@ namespace Traffic.Lab
         /// <summary>Pick the lot at a place, so that the card of buildings opens beside it. False if nothing is built there.</summary>
         private bool ChangeLot(Vec p)
         {
-            int tool = pen.Tool;
             if (!pen.TakeLot(p)) return false;
-            // (Where the zone tool had to be taken up for it, that has its own sound.)
-            if (pen.Tool == tool) sound.Ui("snap");
+            sound.Ui("snap");
             return true;
         }
 

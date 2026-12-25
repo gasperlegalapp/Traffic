@@ -136,11 +136,50 @@ namespace Traffic.Tests
                 Assert.IsTrue(pen.TakeLot(shop.Middle));
                 Assert.IsTrue(pen.LotPicked, Dock.ToolNames[tool]);
                 Assert.AreSame(under, pen.PickedLot);
-                Assert.AreEqual(tool == RoadPen.Replace ? RoadPen.Replace : RoadPen.Zone, pen.Tool);
-                // Remove was in hand: it is not any more, or the next click would clear a lot.
-                if (pen.Tool == RoadPen.Zone) Assert.AreEqual(ZoneKind.Commercial, pen.Zoning);
                 Assert.AreEqual(before, map.Serialize());
+                // The tool that was out is still out, before and after a building is chosen from the card.
+                Assert.AreEqual(tool, pen.Tool);
+                int other = (shop.ModelAt(0) + 1) % Lot.Models(shop.Kind, shop.Size);
+                Assert.IsTrue(pen.SetLotModel(other));
+                Assert.IsTrue(pen.SetLotModel(-1));
+                map.SetLevel(shop.I, shop.J, 0);
+                Assert.AreEqual(tool, pen.Tool);
+                Assert.AreEqual(ZoneKind.None, pen.Zoning);
+                Assert.IsTrue(pen.LotPicked);
+                // Right-click shuts the card, and nothing else.
+                pen.Back();
+                Assert.IsFalse(pen.LotPicked);
+                Assert.AreEqual(tool, pen.Tool);
+                map.Lots();
             }
+            before = map.Serialize();
+            // The bulldozer, or Remove: a click beside the card shuts it and takes nothing; the next one is the tool's again.
+            foreach (int tool in new[] { RoadPen.Bulldoze, RoadPen.Zone })
+            {
+                var pen = new RoadPen { Map = EditableMap.Parse(before), Type = RoadType.ById("s2"), Tool = tool, Zoning = ZoneKind.None };
+                pen.Map.Lots();
+                string why;
+                pen.Hover(shop.Middle, 0.4);
+                Assert.IsTrue(pen.TakeLot(shop.Middle));
+                Assert.IsTrue(pen.Press(shop.Middle));
+                pen.Drag(P(shop.Middle.X + 4 * Sq, shop.Middle.Y));
+                Assert.IsFalse(pen.Release(out why));
+                Assert.IsFalse(pen.LotPicked);
+                Assert.AreEqual(before, pen.Map.Serialize());
+                Assert.IsTrue(pen.Press(shop.Middle));
+                Assert.IsTrue(pen.Release(out why));
+                Assert.IsNull(pen.LotAt(shop.Middle));
+            }
+            // Drawing roads: change a building, and the very next click starts a road.
+            var road = new RoadPen { Map = map, Type = RoadType.ById("s2") };
+            string no;
+            road.Hover(shop.Middle, 0.4);
+            Assert.IsTrue(road.TakeLot(shop.Middle));
+            road.Hover(P(0, 10 * Sq), 0.4);
+            Assert.IsFalse(road.Press(P(0, 10 * Sq)));
+            road.Click(P(0, 10 * Sq), out no);
+            Assert.IsFalse(road.LotPicked);
+            Assert.IsTrue(road.Busy);
             // A road half drawn is let go of.
             var drawing = new RoadPen { Map = map, Type = RoadType.ById("s2") };
             string refused;

@@ -100,7 +100,7 @@ namespace Traffic.Ui
         private bool zoneDrag;
         private int zoneI0, zoneJ0, zoneI1, zoneJ1;
 
-        // A lot picked by a click on its building, with the zone tool or the replace tool: a card beside it then offers
+        // A lot picked by a click on its building with the zone tool or the replace tool, or from the wheel with any: a card beside it then offers
         // every building that fits its zone and its size. The player asked for that: "once it's placed, we can click it
         // and pick from a menu or selection of options that fit that zone and size of zone".
         private bool lotPicked;
@@ -111,7 +111,7 @@ namespace Traffic.Ui
         {
             get
             {
-                if (!lotPicked || map == null || (tool != Zone && tool != Replace)) return null;
+                if (!lotPicked || map == null) return null;
                 foreach (Lot lot in map.Built) if (lot.I == lotI && lot.J == lotJ) return lot;
                 return null;
             }
@@ -171,22 +171,26 @@ namespace Traffic.Ui
         }
 
         /// <summary>
-        /// Pick the lot at a spot whatever tool is out, so that its card opens: the zone tool is
-        /// taken up with that lot's zone in hand (or the replace tool kept, which picks lots as
-        /// well). False where there is no building.
+        /// Pick the lot at a spot whatever tool is out, so that its card opens. The tool stays in
+        /// hand, and the next click on the map is that tool's again (the player asked to "go back
+        /// to the tool i had after picking a building"). A road half drawn, or a lane picked, is
+        /// let go of. False where there is no building.
         /// </summary>
         public bool TakeLot(Vec p)
         {
             Lot lot = LotUnder(p);
             if (lot == null) return false;
-            if (tool != Zone && tool != Replace) Tool = Zone;
-            else Cancel();
-            // With the lot's own zone in hand a click afterwards never clears or repaints by surprise.
-            if (tool == Zone) Zoning = lot.Kind;
+            Cancel();
             PickLot(lot);
-            stamp++;
             return true;
         }
+
+        /// <summary>
+        /// With a lot's card open and a tool in hand that takes things away, a click on the map
+        /// only shuts the card: a click beside a card is how anybody shuts one, and it must not
+        /// knock down whatever is there.
+        /// </summary>
+        private bool OnlyShuts => LotPicked && (tool == Bulldoze || (tool == Zone && zoning == ZoneKind.None));
 
         private void PickLot(Lot lot)
         {
@@ -643,14 +647,14 @@ namespace Traffic.Ui
                 laneDrag = grabLane = zoneDrag = false;
                 return;
             }
-            if (Picking)
-            {
-                picked = false;
-                return;
-            }
             if (lotPicked)
             {
                 lotPicked = false;
+                return;
+            }
+            if (Picking)
+            {
+                picked = false;
                 return;
             }
             if (tool == Count)
@@ -684,7 +688,7 @@ namespace Traffic.Ui
         {
             get
             {
-                if (LotPicked) return "Pick the building for this lot from the card. It still builds up as the traffic runs.";
+                if (LotPicked) return "Pick the building for this lot from the card. A click on the map shuts the card and carries on with the tool in hand.";
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away. A click on a building takes its whole lot."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue. Click a building to pick another for its lot.";
                 if (tool == Count) return CountPicked >= 0 ? (PickedCount.Locked ? "This count point came with the level: it asks what the card says." : "Set what it asks with the card: so many vehicles before the clock runs out. Click a road for another count point.")
@@ -724,6 +728,7 @@ namespace Traffic.Ui
             pointer = p;
             hasPointer = true;
             stamp++;
+            lotPicked = false;
             if (tool == Count)
             {
                 // On a count point: pick it. On a road: put one there, and pick that.
@@ -756,7 +761,6 @@ namespace Traffic.Ui
             {
                 // On a building: pick its lot, and the card offers what could stand there. On a road: change its kind.
                 Lot under = LotUnder(p);
-                lotPicked = false;
                 if (under != null)
                 {
                     PickLot(under);
@@ -1386,6 +1390,7 @@ namespace Traffic.Ui
             RoadType kind = KindAt(p);
             if (kind == null) return false;
             Tool = Road;
+            lotPicked = false;
             if (shape == Roundabout) Shape = Straight;
             Type = kind;
             return true;
@@ -1430,6 +1435,10 @@ namespace Traffic.Ui
         /// <summary>The button went down with the move tool out. True if it took hold of a point or a road.</summary>
         public bool Press(Vec p)
         {
+            bool shut = OnlyShuts;
+            if (lotPicked) stamp++;
+            lotPicked = false;
+            if (shut) return true;
             // The bulldozer over zoned ground, off the road and off any count point, works as the zone tool's Remove does:
             // let go where it went down it takes the building there with all its lot, or the one square; dragged, a patch.
             // (The player looked for it there: "i cant destroy zones, just roads".)
@@ -1437,7 +1446,6 @@ namespace Traffic.Ui
             if ((tool == Zone || tool == Bulldoze) && map != null)
             {
                 // A press starts a rectangle of squares at the square under the pointer; dragging pulls it out.
-                lotPicked = false;
                 EditableMap.SquareAt(p, out zoneI0, out zoneJ0);
                 zoneI1 = zoneI0;
                 zoneJ1 = zoneJ0;
@@ -1796,6 +1804,7 @@ namespace Traffic.Ui
                 return;
             }
             LotPicture();
+            if (OnlyShuts) return;
             if (tool == Count) CountPicture();
             else if (tool == Zone || zoneDrag) ZonePicture();
             else if (tool == Bulldoze || tool == Replace) OverRoad();
