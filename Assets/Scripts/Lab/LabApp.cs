@@ -389,9 +389,9 @@ namespace Traffic.Lab
             sound.Ui(from == undo ? "undo" : "redo");
             to.Add(drawing.Serialize());
             // The saved copy holds the roads only: the edge of the map and a level's named places carry over.
-            drawing = EditableMap.Parse(from[from.Count - 1], drawing);
+            // A road half drawn is let go of, unless it is only a building or a zone that changes: see RoadPen.ChangeTo.
+            pen.ChangeTo(EditableMap.Parse(from[from.Count - 1], drawing));
             from.RemoveAt(from.Count - 1);
-            StopDrawing();
             SaveDrawing();
             RebuildDrawing(true);
         }

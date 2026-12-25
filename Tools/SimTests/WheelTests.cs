@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using Traffic.Sim;
 using Traffic.Ui;
@@ -180,14 +181,6 @@ namespace Traffic.Tests
             road.Click(P(0, 10 * Sq), out no);
             Assert.IsFalse(road.LotPicked);
             Assert.IsTrue(road.Busy);
-            // A road half drawn is let go of.
-            var drawing = new RoadPen { Map = map, Type = RoadType.ById("s2") };
-            string refused;
-            drawing.Hover(P(0, 10 * Sq), 0.4);
-            drawing.Click(P(0, 10 * Sq), out refused);
-            Assert.IsTrue(drawing.Busy);
-            Assert.IsTrue(drawing.TakeLot(shop.Middle));
-            Assert.IsFalse(drawing.Busy);
             // And on the wheel itself: the middle is the building, before the road beside it.
             var wheel = new Wheel { Lot = shop, Like = Wheel.Picture(RoadType.ById("s2")) };
             wheel.OpenAt(800, 400, Audit.ScreenW, 700);
@@ -195,6 +188,63 @@ namespace Traffic.Tests
             Assert.AreEqual(WheelKind.Tool, wheel.ItemAt(800, 400 - Wheel.Ry).Kind);
             wheel.Shut();
             Assert.IsNull(wheel.Lot);
+        }
+
+        [Test]
+        public void ARoadHalfDrawnIsKeptWhileABuildingIsChanged([Values(RoadPen.Straight, RoadPen.Curve, RoadPen.Roundabout)] int shape)
+        {
+            const double Sq = EditableMap.ZoneSquare;
+            string no;
+            // The same clicks twice, with and without changing a building in between: the same road comes of it.
+            var made = new List<string>();
+            foreach (bool change in new[] { false, true })
+            {
+                var map = new EditableMap();
+                Assert.IsNull(map.TryAdd(P(-20 * Sq, 0), P(20 * Sq, 0), RoadType.ById("s2"), true));
+                map.SetZone(-8, -1, 8, -1, ZoneKind.Commercial);
+                Lot shop = map.Lots().Find(l => l.Kind == ZoneKind.Commercial);
+                var pen = new RoadPen { Map = map, Type = RoadType.ById("s1"), Shape = shape, Limited = true };
+                Vec first = P(0, 14 * Sq), second = P(8 * Sq, 14 * Sq), third = shape == RoadPen.Roundabout ? P(2 * Sq, 14 * Sq) : P(16 * Sq, 22 * Sq);
+                pen.Hover(first, 0.4);
+                pen.Click(first, out no);
+                if (shape != RoadPen.Roundabout)
+                {
+                    pen.Hover(second, 0.4);
+                    pen.Click(second, out no);
+                    Assert.IsNull(no);
+                }
+                Assert.IsTrue(pen.Busy);
+                if (change)
+                {
+                    string before = map.Serialize();
+                    int other = (shop.ModelAt(0) + 1) % Lot.Models(shop.Kind, shop.Size);
+                    // Shut with a right-click, the road is still in hand; and so it is after a choice.
+                    Assert.IsTrue(pen.TakeLot(shop.Middle));
+                    Assert.IsTrue(pen.LotPicked && pen.Busy);
+                    pen.Back();
+                    Assert.IsTrue(!pen.LotPicked && pen.Busy);
+                    Assert.IsTrue(pen.TakeLot(shop.Middle));
+                    Assert.IsTrue(pen.SetLotModel(other));
+                    Assert.IsTrue(pen.LotPicked && pen.Busy);
+                    // Undone, as the game does it, the building is as it was and the road still in hand.
+                    pen.ChangeTo(EditableMap.Parse(before, map));
+                    Assert.AreEqual(before, pen.Map.Serialize());
+                    Assert.IsTrue(!pen.LotPicked && pen.Busy);
+                    Assert.IsTrue(pen.TakeLot(shop.Middle));
+                }
+                // The next click on the map is the road's, with the card still open.
+                pen.Hover(third, 0.4);
+                Assert.IsFalse(pen.Press(third));
+                Assert.IsTrue(pen.Click(third, out no), no);
+                Assert.IsFalse(pen.LotPicked);
+                made.Add(pen.Map.Serialize());
+                // Going back to a map with other roads lets go of what is in hand.
+                if (shape == RoadPen.Roundabout) pen.Click(P(-14 * Sq, 14 * Sq), out no);
+                Assert.IsTrue(pen.Busy);
+                pen.ChangeTo(new EditableMap());
+                Assert.IsFalse(pen.Busy);
+            }
+            Assert.AreEqual(made[0], made[1]);
         }
 
         [Test]

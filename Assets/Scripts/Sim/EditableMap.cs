@@ -4727,6 +4727,21 @@ namespace Traffic.Sim
         public string Serialize()
         {
             var sb = new StringBuilder();
+            RoadsText(sb);
+            // The zoned squares come last, and only when there are some: a map with none saves as it always did.
+            // (And when there are count points, which come after them: the parts are told apart by their order.)
+            string counts = CountsText();
+            if (Zones.Count > 0 || counts.Length > 0) sb.Append('|').Append(ZonesText());
+            // And after them the lots that are built, so that they come back as they were.
+            if ((Zones.Count > 0 && Built.Count > 0) || counts.Length > 0) sb.Append('|').Append(Zones.Count > 0 ? LotsText() : "");
+            // Last, the player's count points.
+            if (counts.Length > 0) sb.Append('|').Append(counts);
+            return sb.ToString();
+        }
+
+        /// <summary>The points and roads of the map as text: the first two parts of what is saved.</summary>
+        private void RoadsText(StringBuilder sb)
+        {
             foreach (Vec n in Nodes) sb.Append(Num(n.X)).Append(',').Append(Num(n.Y)).Append(';');
             sb.Append('|');
             foreach (EditSegment s in Segments)
@@ -4748,15 +4763,15 @@ namespace Traffic.Sim
                 if (s.LaneAtB != 0) sb.Append(",LB:").Append(s.LaneAtB);
                 sb.Append(';');
             }
-            // The zoned squares come last, and only when there are some: a map with none saves as it always did.
-            // (And when there are count points, which come after them: the parts are told apart by their order.)
-            string counts = CountsText();
-            if (Zones.Count > 0 || counts.Length > 0) sb.Append('|').Append(ZonesText());
-            // And after them the lots that are built, so that they come back as they were.
-            if ((Zones.Count > 0 && Built.Count > 0) || counts.Length > 0) sb.Append('|').Append(Zones.Count > 0 ? LotsText() : "");
-            // Last, the player's count points.
-            if (counts.Length > 0) sb.Append('|').Append(counts);
-            return sb.ToString();
+        }
+
+        /// <summary>Whether another map has just the same roads as this one, whatever is zoned, built or counted beside them.</summary>
+        public bool SameRoads(EditableMap other)
+        {
+            StringBuilder mine = new StringBuilder(), theirs = new StringBuilder();
+            RoadsText(mine);
+            other.RoadsText(theirs);
+            return mine.ToString() == theirs.ToString();
         }
 
         /// <summary>

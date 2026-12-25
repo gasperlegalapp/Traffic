@@ -1326,7 +1326,9 @@ namespace Traffic.Lab
                         // Esc lets go of whatever is in hand; with nothing in hand it opens the menu.
                         if (e.keyCode == KeyCode.Escape)
                         {
-                            if (pen.Busy || pen.Picked || pen.CountPicked >= 0 || pen.LotPicked) StopDrawing();
+                            // With a building's card open it shuts that and no more: a road half drawn is still in hand.
+                            if (pen.LotPicked) pen.Back();
+                            else if (pen.Busy || pen.Picked || pen.CountPicked >= 0) StopDrawing();
                             else OpenPause();
                         }
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);

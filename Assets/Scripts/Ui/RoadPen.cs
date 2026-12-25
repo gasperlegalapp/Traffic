@@ -173,15 +173,20 @@ namespace Traffic.Ui
         /// <summary>
         /// Pick the lot at a spot whatever tool is out, so that its card opens. The tool stays in
         /// hand, and the next click on the map is that tool's again (the player asked to "go back
-        /// to the tool i had after picking a building"). A road half drawn, or a lane picked, is
-        /// let go of. False where there is no building.
+        /// to the tool i had after picking a building"), and so does a road half drawn, which is
+        /// carried on with from where it was ("keep my half-drawn road when i change a building").
+        /// Anything else picked is let go of, since only one card is open at a time. False where
+        /// there is no building.
         /// </summary>
         public bool TakeLot(Vec p)
         {
             Lot lot = LotUnder(p);
             if (lot == null) return false;
-            Cancel();
+            grabNode = grabSegment = -1;
+            picked = laneDrag = grabLane = zoneDrag = pressed = false;
+            countPicked = -1;
             PickLot(lot);
+            stamp++;
             return true;
         }
 
@@ -258,6 +263,24 @@ namespace Traffic.Ui
                 mapChanges++;
                 Cancel();
             }
+        }
+
+        /// <summary>
+        /// Go over to an earlier or later copy of the map: undo and redo. A road half drawn is kept
+        /// if the roads are the same in both, as when it is a choice of building that is undone;
+        /// otherwise what it starts from may not be there any more, and it is let go of.
+        /// </summary>
+        public void ChangeTo(EditableMap copy)
+        {
+            if (!hasStart || map == null || !map.SameRoads(copy))
+            {
+                Map = copy;
+                return;
+            }
+            map = copy;
+            mapChanges++;
+            lotPicked = false;
+            stamp++;
         }
 
         public int Tool
@@ -688,6 +711,7 @@ namespace Traffic.Ui
         {
             get
             {
+                if (LotPicked && hasStart) return "Pick the building for this lot from the card. Your road is kept: a click on the map shuts the card and carries on with it.";
                 if (LotPicked) return "Pick the building for this lot from the card. A click on the map shuts the card and carries on with the tool in hand.";
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away. A click on a building takes its whole lot."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue. Click a building to pick another for its lot.";
