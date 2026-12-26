@@ -406,7 +406,8 @@ namespace Traffic.Lab
         {
             building = on;
             paused = false;
-            StopDrawing();
+            // A road half drawn is kept while the traffic runs, to be carried on with on coming back to build.
+            pen.LetGoOfTheRest();
             RebuildDrawing(false);
             sound.Ui(on ? "build" : "drive");
             if (on) return;
