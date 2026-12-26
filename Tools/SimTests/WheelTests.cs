@@ -227,7 +227,7 @@ namespace Traffic.Tests
                     Assert.IsTrue(pen.SetLotModel(other));
                     Assert.IsTrue(pen.LotPicked && pen.Busy);
                     // Undone, as the game does it, the building is as it was and the road still in hand.
-                    pen.ChangeTo(EditableMap.Parse(before, map));
+                    pen.ChangeTo(EditableMap.Parse(before, map), false);
                     Assert.AreEqual(before, pen.Map.Serialize());
                     Assert.IsTrue(!pen.LotPicked && pen.Busy);
                     Assert.IsTrue(pen.TakeLot(shop.Middle));

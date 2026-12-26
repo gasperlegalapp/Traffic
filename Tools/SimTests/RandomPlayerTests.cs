@@ -26,6 +26,14 @@ namespace Traffic.Tests
             return new Vec(x, y);
         }
 
+        private static string Cleared(RoadPen pen, string what)
+        {
+            pen.ClearMap();
+            Assert.IsTrue(pen.Busy, what);
+            Assert.AreEqual(0, pen.Map.Segments.Count, what);
+            return pen.Map.Serialize();
+        }
+
         /// <summary>
         /// Roads drawn at random over a random town, with undo and redo pressed in the middle of
         /// them: the road stays in hand, and the same click again lays exactly the same stretch.
@@ -38,7 +46,7 @@ namespace Traffic.Tests
             EditableMap town = Town(seed, 40);
             var pen = new RoadPen { Map = town, Type = RoadType.ById("s2"), Limited = true };
             string no;
-            int stretches = 0, after = 0;
+            int stretches = 0, after = 0, onBare = 0;
             for (int road = 0; road < 25; road++)
             {
                 pen.Cancel();
@@ -58,15 +66,36 @@ namespace Traffic.Tests
                     stretches++;
                     string laid = pen.Map.Serialize();
                     past.Add(laid);
-                    pen.ChangeTo(EditableMap.Parse(before, pen.Map));
+                    pen.ChangeTo(EditableMap.Parse(before, pen.Map), false);
                     Assert.IsTrue(pen.Busy, what);
                     Assert.AreEqual(before, pen.Map.Serialize(), what);
-                    if (rng.Next(2) == 0) pen.ChangeTo(EditableMap.Parse(laid, pen.Map));
+                    if (rng.Next(2) == 0) pen.ChangeTo(EditableMap.Parse(laid, pen.Map), true);
                     else
                     {
                         pen.Hover(p, 0.6);
                         Assert.IsTrue(pen.Click(p, out no), what + ": " + no);
                     }
+                    Assert.IsTrue(pen.Busy, what);
+                    Assert.AreEqual(laid, pen.Map.Serialize(), what);
+                    // The map cleared under the road in hand: it can be drawn on, and all of that undone.
+                    string bare = Cleared(pen, what);
+                    Vec q = P(p.X + (c % 2 == 0 ? 6 : -6) * Sq, p.Y);
+                    pen.Hover(q, 0.6);
+                    bool drawn = pen.Click(q, out no);
+                    if (!drawn && pen.Shape == RoadPen.Curve)
+                    {
+                        // On open ground a curve is pointed first, and swept round with the next click.
+                        q = P(q.X + (c % 2 == 0 ? 6 : -6) * Sq, q.Y + 6 * Sq);
+                        pen.Hover(q, 0.6);
+                        drawn = pen.Click(q, out no);
+                    }
+                    if (drawn)
+                    {
+                        pen.Map.ToWorld();
+                        pen.ChangeTo(EditableMap.Parse(bare, pen.Map), false);
+                        onBare++;
+                    }
+                    pen.ChangeTo(EditableMap.Parse(laid, pen.Map), false);
                     Assert.IsTrue(pen.Busy, what);
                     Assert.AreEqual(laid, pen.Map.Serialize(), what);
                 }
@@ -76,7 +105,7 @@ namespace Traffic.Tests
                 pen.Click(p, out no);
                 for (int k = past.Count - 2; k >= 0; k--)
                 {
-                    pen.ChangeTo(EditableMap.Parse(past[k], pen.Map));
+                    pen.ChangeTo(EditableMap.Parse(past[k], pen.Map), false);
                     Assert.IsTrue(pen.Busy);
                     pen.Hover(P(p.X + 6 * Sq, p.Y), 0.6);
                 }
@@ -91,6 +120,7 @@ namespace Traffic.Tests
                 Assert.AreEqual(now, EditableMap.Parse(now, Edge).Serialize(), "seed " + seed + " road " + road);
             }
             Assert.Greater(stretches, 10);
+            Assert.Greater(onBare, stretches * 3 / 4);
             Assert.Greater(after, 5);
         }
 

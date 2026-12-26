@@ -531,8 +531,8 @@ namespace Traffic.Lab
                 case DockKind.Clear:
                     if (drawing.Segments.Count == 0) break;
                     string before = drawing.Serialize();
-                    drawing.Clear();
-                    StopDrawing();
+                    // A road half drawn stays in hand: see RoadPen.ClearMap.
+                    pen.ClearMap();
                     DrawingChanged(before);
                     break;
                 case DockKind.Drive:

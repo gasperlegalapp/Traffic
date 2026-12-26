@@ -182,11 +182,8 @@ namespace Traffic.Ui
         {
             Lot lot = LotUnder(p);
             if (lot == null) return false;
-            grabNode = grabSegment = -1;
-            picked = laneDrag = grabLane = zoneDrag = pressed = false;
-            countPicked = -1;
+            LetGoOfTheRest();
             PickLot(lot);
-            stamp++;
             return true;
         }
 
@@ -271,9 +268,10 @@ namespace Traffic.Ui
         /// stretch of that very road that is undone, the road is in hand from where that stretch
         /// began, just as it was before the click that laid it; put back, from where it ended.
         /// If it is anything else, the road starts from where it did, and if what it was started
-        /// from has gone, from the ground there.
+        /// from has gone, from the ground there. Which of the two it is has to be said: with the
+        /// map cleared, the copy before and the copy after can be the same, an empty one.
         /// </summary>
-        public void ChangeTo(EditableMap copy)
+        public void ChangeTo(EditableMap copy, bool redo)
         {
             if (!hasStart || map == null)
             {
@@ -284,15 +282,54 @@ namespace Traffic.Ui
             EditableMap old = map;
             map = copy;
             mapChanges++;
+            LetGoOfTheRest();
+            if (now == then) return;
+            if (!redo && laid > 0 && trail[laid - 1].To == now && trail[laid - 1].From == then) TakeUp(trail[--laid].Before);
+            else if (redo && laid < trail.Count && trail[laid].From == now && trail[laid].To == then) TakeUp(trail[laid++].After);
+            else if (shape != Roundabout) StartAgain(old);
+        }
+
+        /// <summary>
+        /// Take everything off the map that the player has built. A road half drawn stays in hand
+        /// here as well ("keep my half-drawn road when i press clear too"), from where it had got
+        /// to, on the ground there now; and undo gives the map back with the road in hand as it was.
+        /// </summary>
+        public void ClearMap()
+        {
+            if (map == null) return;
+            if (!hasStart)
+            {
+                map.Clear();
+                mapChanges++;
+                Cancel();
+                return;
+            }
+            var step = new Stretch { From = map.RoadsText(), Before = InHandNow() };
+            EditableMap old = map.Clone();
+            map.Clear();
+            mapChanges++;
+            LetGoOfTheRest();
+            if (shape != Roundabout) StartAgain(old);
+            step.To = map.RoadsText();
+            step.After = InHandNow();
+            Remember(step);
+        }
+
+        /// <summary>Let go of anything picked or being dragged, but not of a road half drawn.</summary>
+        private void LetGoOfTheRest()
+        {
             grabNode = grabSegment = -1;
             picked = laneDrag = grabLane = zoneDrag = pressed = false;
             lotPicked = false;
             countPicked = -1;
             stamp++;
-            if (now == then) return;
-            if (laid > 0 && trail[laid - 1].To == now && trail[laid - 1].From == then) TakeUp(trail[--laid].Before);
-            else if (laid < trail.Count && trail[laid].From == now && trail[laid].To == then) TakeUp(trail[laid++].After);
-            else if (shape != Roundabout) StartAgain(old);
+        }
+
+        private void Remember(Stretch step)
+        {
+            trail.RemoveRange(laid, trail.Count - laid);
+            trail.Add(step);
+            laid++;
         }
 
         /// <summary>Everything about the road in hand that a click changes: where it starts, and what from.</summary>
@@ -305,7 +342,7 @@ namespace Traffic.Ui
             public RoadType Stroke, Chosen;
         }
 
-        /// <summary>A stretch laid of the road in hand: the roads of the map and the hand, before the click that laid it and after.</summary>
+        /// <summary>A stretch laid of the road in hand (or the map cleared under it): the roads of the map and the hand, before the click that did it and after.</summary>
         private struct Stretch
         {
             public string From, To;
@@ -888,6 +925,8 @@ namespace Traffic.Ui
                 {
                     start = at;
                     hasStart = true;
+                    trail.Clear();
+                    laid = 0;
                     return false;
                 }
                 refused = map.TryAddRoundabout(start, Dist(at, start), type, true);
@@ -990,9 +1029,7 @@ namespace Traffic.Ui
             start = asPointed ? map.SnapTo(end).Point : arrived;
             stretch.To = map.RoadsText();
             stretch.After = InHandNow();
-            trail.RemoveRange(laid, trail.Count - laid);
-            trail.Add(stretch);
-            laid++;
+            Remember(stretch);
             return true;
         }
 
