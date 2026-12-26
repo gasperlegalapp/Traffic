@@ -242,7 +242,7 @@ namespace Traffic.Ui
         private RoadType stroke;
         /// <summary>For such a road built on from a one-way road, which of its lanes the old road's first lane leads into; -1 otherwise.</summary>
         private int strokeTie = -1;
-        private RoadType type { get { return hasStart && stroke != null ? stroke : chosen; } }
+        private RoadType type { get { return Drawing && stroke != null ? stroke : chosen; } }
         /// <summary>The kind of road the next click will build.</summary>
         public RoadType InHand { get { return type; } }
         private bool snapAngles = true;
@@ -273,7 +273,7 @@ namespace Traffic.Ui
         /// </summary>
         public void ChangeTo(EditableMap copy, bool redo)
         {
-            if (!hasStart || map == null)
+            if ((!hasStart && !hasMiddle) || map == null)
             {
                 Map = copy;
                 return;
@@ -283,10 +283,10 @@ namespace Traffic.Ui
             map = copy;
             mapChanges++;
             LetGoOfTheRest();
-            if (now == then) return;
+            if (now == then || !hasStart) return;
             if (!redo && laid > 0 && trail[laid - 1].To == now && trail[laid - 1].From == then) TakeUp(trail[--laid].Before);
             else if (redo && laid < trail.Count && trail[laid].From == now && trail[laid].To == then) TakeUp(trail[laid++].After);
-            else if (shape != Roundabout) StartAgain(old);
+            else StartAgain(old);
         }
 
         /// <summary>
@@ -297,26 +297,67 @@ namespace Traffic.Ui
         public void ClearMap()
         {
             if (map == null) return;
-            if (!hasStart)
+            Change(() =>
             {
                 map.Clear();
-                mapChanges++;
+                return null;
+            });
+            mapChanges++;
+            LetGoOfTheRest();
+        }
+
+        /// <summary>
+        /// Do something to the roads of the map other than draw the road in hand. With a road half
+        /// drawn, it stays in hand: what is no longer true of where it starts is forgotten, and
+        /// the change goes on its trail, so that undoing it gives back the road in hand as it was
+        /// too. If the point the road starts from is the one being moved, the start goes with it.
+        /// Hands on what the change answers: null if it was made, or why not.
+        /// </summary>
+        private string Change(Func<string> change, int moving = -1)
+        {
+            if (!hasStart) return change();
+            var step = new Stretch { From = map.RoadsText(), Before = InHandNow() };
+            EditableMap old = map.Clone();
+            bool follows = moving >= 0 && Dist(map.Nodes[moving], start) < 0.01;
+            string refused = change();
+            if (refused != null) return refused;
+            step.To = map.RoadsText();
+            if (step.To == step.From) return null;
+            if (follows && moving < map.Nodes.Count) start = map.Nodes[moving];
+            if (follows && fromLane < 0) hasFlow = map.FlowAt(start, out flow);
+            else StartAgain(old);
+            step.After = InHandNow();
+            Remember(step);
+            return null;
+        }
+
+        /// <summary>Whether the road tool is out and has a road half drawn, which the next click carries on with.</summary>
+        private bool Drawing { get { return hasStart && tool == Road && shape != Roundabout; } }
+        /// <summary>The same for a roundabout whose middle has been clicked.</summary>
+        private bool Ringing { get { return hasMiddle && tool == Road && shape == Roundabout; } }
+        /// <summary>
+        /// Whether a road half drawn is waiting while another tool is used, to be carried on with
+        /// once the road tool is taken up again ("keep my half-drawn road when i switch tools too").
+        /// </summary>
+        public bool Waiting { get { return (hasStart && !Drawing) || (hasMiddle && !Ringing); } }
+
+        /// <summary>
+        /// Esc: let go of whatever the tool that is out has in hand. A road waiting while another
+        /// tool is used is not that: it is let go of with the road tool out.
+        /// </summary>
+        public void PutDown()
+        {
+            if (Drawing)
+            {
                 Cancel();
                 return;
             }
-            var step = new Stretch { From = map.RoadsText(), Before = InHandNow() };
-            EditableMap old = map.Clone();
-            map.Clear();
-            mapChanges++;
+            if (Ringing) hasMiddle = false;
             LetGoOfTheRest();
-            if (shape != Roundabout) StartAgain(old);
-            step.To = map.RoadsText();
-            step.After = InHandNow();
-            Remember(step);
         }
 
         /// <summary>Let go of anything picked or being dragged, but not of a road half drawn.</summary>
-        private void LetGoOfTheRest()
+        public void LetGoOfTheRest()
         {
             grabNode = grabSegment = -1;
             picked = laneDrag = grabLane = zoneDrag = pressed = false;
@@ -342,7 +383,7 @@ namespace Traffic.Ui
             public RoadType Stroke, Chosen;
         }
 
-        /// <summary>A stretch laid of the road in hand (or the map cleared under it): the roads of the map and the hand, before the click that did it and after.</summary>
+        /// <summary>A stretch laid of the road in hand (or anything else done to the roads while it was): the roads of the map and the hand, before the click that did it and after.</summary>
         private struct Stretch
         {
             public string From, To;
@@ -387,9 +428,18 @@ namespace Traffic.Ui
             if (fromLane >= 0)
             {
                 // Started from one lane at the end of a road: if that lane is still there to build on, nothing has changed.
+                // If the road that brings it has only been bent or its other end moved, the new road sets off the way that now arrives.
+                double nearest = 0.5, way = 0;
                 foreach (EditableMap.LaneEnd end in map.LaneEnds())
                 {
-                    if (end.Leaving && end.Lane == fromLane && end.Lanes == fromLanes && Dist(end.Node, start) < 0.01 && Math.Cos(end.Heading - flow) > 0.999) return;
+                    if (!end.Leaving || end.Lane != fromLane || end.Lanes != fromLanes || Dist(end.Node, start) >= 0.01 || Math.Cos(end.Heading - flow) <= nearest) continue;
+                    nearest = Math.Cos(end.Heading - flow);
+                    way = end.Heading;
+                }
+                if (nearest > 0.5)
+                {
+                    if (nearest <= 0.999) flow = way;
+                    return;
                 }
             }
             else if (old.SameStart(start, map)) return;
@@ -407,8 +457,9 @@ namespace Traffic.Ui
             set
             {
                 if (tool == value) return;
+                // A road half drawn is kept: see Waiting.
                 tool = value;
-                Cancel();
+                LetGoOfTheRest();
             }
         }
 
@@ -418,8 +469,8 @@ namespace Traffic.Ui
             set
             {
                 if (shape == value) return;
-                // The start stays, so a road can change from straight to curved partway along.
-                if (shape == Roundabout || value == Roundabout) hasStart = false;
+                // The start stays, so a road can change from straight to curved partway along, or wait while a roundabout is laid.
+                hasMiddle = false;
                 shape = value;
                 hasAim = false;
                 ownAim = false;
@@ -524,6 +575,9 @@ namespace Traffic.Ui
         // The road being drawn.
         private bool hasStart;
         private Vec start;
+        /// <summary>The middle of the roundabout being drawn, once it has been clicked.</summary>
+        private bool hasMiddle;
+        private Vec middle;
         /// <summary>The way a road arriving at the start is heading, if there is one to carry on from.</summary>
         private bool hasFlow;
         private double flow;
@@ -573,8 +627,8 @@ namespace Traffic.Ui
         private Vec checkedAt;
         private string checkedProblem;
 
-        /// <summary>True while a road is partly drawn, or something is being dragged.</summary>
-        public bool Busy => hasStart || grabNode >= 0 || grabSegment >= 0 || laneDrag || grabLane;
+        /// <summary>True while a road is partly drawn, or something is being dragged. (Not for a road that waits while another tool is out.)</summary>
+        public bool Busy => Drawing || Ringing || grabNode >= 0 || grabSegment >= 0 || laneDrag || grabLane;
 
         // The lane tool: a lane picked by a click, and a drag along a road to add a lane for part of it.
         private bool picked, laneDrag;
@@ -615,7 +669,7 @@ namespace Traffic.Ui
         public bool ToggleTurn(int way, out string refused)
         {
             bool[] exist, may;
-            refused = !PickedTurns(out exist, out may) ? "That lane does not lead to an intersection." : map.TrySetTurn(pickedAt, (Turn)way, !may[way], true);
+            refused = !PickedTurns(out exist, out may) ? "That lane does not lead to an intersection." : Change(() => map.TrySetTurn(pickedAt, (Turn)way, !may[way], true));
             stamp++;
             mapChanges++;
             return refused == null;
@@ -624,7 +678,7 @@ namespace Traffic.Ui
         /// <summary>Give the road of the picked lane one more lane on that side, for its whole length. Returns true if the map changed.</summary>
         public bool AddLane(out string refused)
         {
-            refused = !picked ? "Pick a lane first." : PickedIsMiddle ? "Pick a lane on the side you want another lane on." : map.TryChangeLanes(pickedAt, 1, true);
+            refused = !picked ? "Pick a lane first." : PickedIsMiddle ? "Pick a lane on the side you want another lane on." : Change(() => map.TryChangeLanes(pickedAt, 1, true));
             stamp++;
             mapChanges++;
             return refused == null;
@@ -640,7 +694,7 @@ namespace Traffic.Ui
         /// <summary>Give the road of the picked lane a turning lane down its middle. Returns true if the map changed.</summary>
         public bool AddMiddleLane(out string refused)
         {
-            refused = picked ? map.TrySetMiddleLane(pickedAt, true, true) : "Pick a lane first.";
+            refused = picked ? Change(() => map.TrySetMiddleLane(pickedAt, true, true)) : "Pick a lane first.";
             stamp++;
             mapChanges++;
             return refused == null;
@@ -652,7 +706,7 @@ namespace Traffic.Ui
         /// <summary>Turn the picked lane round, so that it runs the other way. Returns true if the map changed.</summary>
         public bool ReverseLane(out string refused)
         {
-            refused = picked ? map.TryReverseLane(pickedAt, true) : "Pick a lane first.";
+            refused = picked ? Change(() => map.TryReverseLane(pickedAt, true)) : "Pick a lane first.";
             stamp++;
             mapChanges++;
             // The lane that was picked may not be where it was: on a road left with unequal sides the pavement has moved over.
@@ -663,8 +717,8 @@ namespace Traffic.Ui
         /// <summary>Take the picked lane away: an added lane or the middle turning lane by itself, or else one lane off that side of the road. Returns true if the map changed.</summary>
         public bool RemoveLane(out string refused)
         {
-            refused = !picked ? "Pick a lane first." : PickedIsMiddle ? map.TrySetMiddleLane(pickedAt, false, true)
-                : PickedIsAdded ? map.TryRemoveLane(pickedAt, true) : map.TryChangeLanes(pickedAt, -1, true);
+            refused = !picked ? "Pick a lane first." : Change(() => PickedIsMiddle ? map.TrySetMiddleLane(pickedAt, false, true)
+                : PickedIsAdded ? map.TryRemoveLane(pickedAt, true) : map.TryChangeLanes(pickedAt, -1, true));
             stamp++;
             if (refused == null) picked = false;
             return refused == null;
@@ -690,7 +744,7 @@ namespace Traffic.Ui
         /// <summary>Say what should run the intersection the picked lane leads to. Returns true if the map changed.</summary>
         public bool SetControl(Control control, out string refused)
         {
-            refused = picked ? map.TrySetControl(pickedAt, control, true) : "Pick a lane first.";
+            refused = picked ? Change(() => map.TrySetControl(pickedAt, control, true)) : "Pick a lane first.";
             stamp++;
             mapChanges++;
             return refused == null;
@@ -702,7 +756,7 @@ namespace Traffic.Ui
         /// <summary>Put that sign up, or take it down. Returns true if the map changed.</summary>
         public bool SetNoTurnOnRed(bool on, out string refused)
         {
-            refused = picked ? map.TrySetNoTurnOnRed(pickedAt, on, true) : "Pick a lane first.";
+            refused = picked ? Change(() => map.TrySetNoTurnOnRed(pickedAt, on, true)) : "Pick a lane first.";
             stamp++;
             mapChanges++;
             return refused == null;
@@ -723,7 +777,7 @@ namespace Traffic.Ui
             int[] limits = EditableMap.SpeedLimits;
             if (direction > 0) foreach (int mph in limits) { if (mph > now) { next = mph; break; } }
             if (direction < 0) for (int i = limits.Length - 1; i >= 0; i--) { if (limits[i] < now) { next = limits[i]; break; } }
-            refused = !picked ? "Pick a lane first." : next == now ? (direction > 0 ? "That is the highest speed limit there is." : "That is the lowest speed limit there is.") : map.TrySetSpeed(pickedAt, next, true);
+            refused = !picked ? "Pick a lane first." : next == now ? (direction > 0 ? "That is the highest speed limit there is." : "That is the lowest speed limit there is.") : Change(() => map.TrySetSpeed(pickedAt, next, true));
             stamp++;
             mapChanges++;
             return refused == null;
@@ -732,7 +786,7 @@ namespace Traffic.Ui
         /// <summary>Take down the speed limit posted on the road of the picked lane, leaving the usual one for its kind of road. Returns true if the map changed.</summary>
         public bool UsualSpeed(out string refused)
         {
-            refused = picked ? map.TrySetSpeed(pickedAt, 0, true) : "Pick a lane first.";
+            refused = picked ? Change(() => map.TrySetSpeed(pickedAt, 0, true)) : "Pick a lane first.";
             stamp++;
             mapChanges++;
             return refused == null;
@@ -764,6 +818,7 @@ namespace Traffic.Ui
         public void Cancel()
         {
             hasStart = false;
+            hasMiddle = false;
             hasAim = false;
             ownAim = false;
             hasFlow = false;
@@ -805,6 +860,13 @@ namespace Traffic.Ui
                 countPicked = -1;
                 return;
             }
+            // A road waiting while another tool is out is not that tool's to take back.
+            if (tool != Road) return;
+            if (shape == Roundabout)
+            {
+                hasMiddle = false;
+                return;
+            }
             if (shape == Curve && hasStart)
             {
                 // From a curve that is being swept round: back to pointing it. From pointing it: stop.
@@ -826,12 +888,14 @@ namespace Traffic.Ui
             strokeTie = -1;
         }
 
-        /// <summary>A line of help about what the next click will do.</summary>
-        public string Hint
+        /// <summary>A line of help about what the next click will do, and that a road half drawn is kept while another tool is used.</summary>
+        public string Hint { get { return Waiting && hasStart ? ToolHint + " Your road is kept." : ToolHint; } }
+
+        private string ToolHint
         {
             get
             {
-                if (LotPicked && hasStart) return "Pick the building for this lot from the card. Your road is kept: a click on the map shuts the card and carries on with it.";
+                if (LotPicked && (Drawing || Ringing)) return "Pick the building for this lot from the card. Your road is kept: a click on the map shuts the card and carries on with it.";
                 if (LotPicked) return "Pick the building for this lot from the card. A click on the map shuts the card and carries on with the tool in hand.";
                 if (tool == Zone) return zoning == ZoneKind.None ? "Drag over zoned squares to take their zoning away. A click on a building takes its whole lot."
                     : "Drag over the squares to zone. Buildings go up on zoned squares within three squares of a street or an avenue. Click a building to pick another for its lot.";
@@ -844,7 +908,7 @@ namespace Traffic.Ui
                     : "Click a lane. The card then sets the sign or light at the intersection it leads to, and the speed limit on its road.";
                 if (tool == Lane) return picked ? "Add or remove a lane with the card. Click another lane to pick it, or drag along a road to add a lane for part of it."
                     : "Click a lane to pick it. Drag along the side of a road to add a lane for just that part of it.";
-                if (shape == Roundabout) return hasStart ? "Pull out to the size you want, then click. Right-click to go back." : "Click where the middle of the roundabout should be.";
+                if (shape == Roundabout) return hasMiddle ? "Pull out to the size you want, then click. Right-click to go back." : "Click where the middle of the roundabout should be.";
                 if (!hasStart)
                 {
                     if (map != null && map.Segments.Count > 0) return type.OneWay ? "Click where the road starts. A lane's blue arrow builds off that lane; the plus beside a road end carries it on one lane wider."
@@ -899,7 +963,7 @@ namespace Traffic.Ui
                 Vec on;
                 int seg = map.NearestSegment(p, EditableMap.SnapRoad * 1.5, out on);
                 if (seg >= 0 && map.Segments[seg].Locked) refused = "That road came with the level.";
-                return seg >= 0 && map.RemoveNear(p);
+                return seg >= 0 && Change(() => map.RemoveNear(p) ? null : "") == null;
             }
             if (tool == Replace)
             {
@@ -910,7 +974,7 @@ namespace Traffic.Ui
                     PickLot(under);
                     return false;
                 }
-                refused = map.TryReplace(p, type, true);
+                refused = Change(() => map.TryReplace(p, type, true));
                 return refused == null;
             }
             if (tool == Move) return false;
@@ -921,17 +985,15 @@ namespace Traffic.Ui
             {
                 // The first click is its middle, the second sets its size.
                 Vec at = OnGrid(p);
-                if (!hasStart)
+                if (!hasMiddle)
                 {
-                    start = at;
-                    hasStart = true;
-                    trail.Clear();
-                    laid = 0;
+                    middle = at;
+                    hasMiddle = true;
                     return false;
                 }
-                refused = map.TryAddRoundabout(start, Dist(at, start), type, true);
+                refused = Change(() => map.TryAddRoundabout(middle, Dist(at, middle), type, true));
                 if (refused != null) return false;
-                hasStart = false;
+                hasMiddle = false;
                 return true;
             }
 
@@ -1693,7 +1755,7 @@ namespace Traffic.Ui
                 laneDrag = false;
                 if (grabMoved && tool == Lane)
                 {
-                    refused = map.TryAddLane(laneFrom, laneTo, true);
+                    refused = Change(() => map.TryAddLane(laneFrom, laneTo, true));
                     mapChanges++;
                     return refused == null;
                 }
@@ -1706,14 +1768,14 @@ namespace Traffic.Ui
             {
                 grabLane = false;
                 if (!grabMoved) return false;
-                refused = map.TryMoveLaneEnd(grabLaneOn, grabLaneFirst, grabTo, true);
+                refused = Change(() => map.TryMoveLaneEnd(grabLaneOn, grabLaneFirst, grabTo, true));
                 mapChanges++;
                 return refused == null;
             }
             int node = grabNode, segment = grabSegment;
             grabNode = grabSegment = -1;
             if (!grabMoved || (node < 0 && segment < 0)) return false;
-            refused = node >= 0 ? map.TryMove(node, grabTo, true) : map.TryBend(segment, grabTo, true);
+            refused = Change(() => node >= 0 ? map.TryMove(node, grabTo, true) : map.TryBend(segment, grabTo, true), node);
             return refused == null;
         }
 
@@ -1942,13 +2004,14 @@ namespace Traffic.Ui
             if (map == null) return;
             GridPicture();
             Marks();
+            WaitingPicture();
             if (!hasPointer)
             {
                 // Over the toolbar or a panel: only where the half-drawn road starts.
-                if (hasStart && tool == Road)
+                if (Drawing || Ringing)
                 {
-                    Ghost.Pin(start, true, false);
-                    Ghost.Stand(start, true, false);
+                    Ghost.Pin(Drawing ? start : middle, true, false);
+                    Ghost.Stand(Drawing ? start : middle, true, false);
                 }
                 if (Picking) LanePicture();
                 if (tool == Count) CountPicture();
@@ -2078,6 +2141,13 @@ namespace Traffic.Ui
             Vec low, high;
             lot.Ground(out low, out high);
             Ghost.Stroke(new[] { low, new Vec(high.X, low.Y), high, new Vec(low.X, high.Y), low }, Ghost.AtLeast(0.6, 2.6), color);
+        }
+
+        /// <summary>A road waiting while another tool is used: a pin flat on the ground where it will be carried on from, and no marker standing in the way.</summary>
+        private void WaitingPicture()
+        {
+            if (hasStart && !Drawing && !(grabNode >= 0 && Dist(map.Nodes[grabNode], start) < 0.01)) Ghost.Pin(start, true, false);
+            if (hasMiddle && !Ringing) Ghost.Pin(middle, true, false);
         }
 
         /// <summary>The picked lot, ringed in white.</summary>
@@ -2313,24 +2383,24 @@ namespace Traffic.Ui
         private void RingPicture()
         {
             Vec at = OnGrid(pointer);
-            if (!hasStart)
+            if (!hasMiddle)
             {
                 Ghost.Pin(at, true, false);
                 Ghost.Stand(at, true, true);
                 return;
             }
-            double radius = Dist(at, start);
-            string problem = Checked(at, () => map.TryAddRoundabout(start, radius, type, false));
+            double radius = Dist(at, middle);
+            string problem = Checked(at, () => map.TryAddRoundabout(middle, radius, type, false));
             RoadType ring = EditableMap.RingType(type);
             if (radius > 1)
             {
                 const int sides = 96;
                 var circle = new Vec[sides + 1];
-                for (int i = 0; i <= sides; i++) circle[i] = new Vec(start.X + Math.Cos(i * 2 * Math.PI / sides) * radius, start.Y + Math.Sin(i * 2 * Math.PI / sides) * radius);
+                for (int i = 0; i <= sides; i++) circle[i] = new Vec(middle.X + Math.Cos(i * 2 * Math.PI / sides) * radius, middle.Y + Math.Sin(i * 2 * Math.PI / sides) * radius);
                 Ghost.Road(circle, ring.Width, true, problem == null);
             }
-            Ghost.Pin(start, problem == null, false);
-            Ghost.Stand(start, problem == null, false);
+            Ghost.Pin(middle, problem == null, false);
+            Ghost.Stand(middle, problem == null, false);
             Note = problem ?? Ft(radius * 2) + " across   " + Money(2 * Math.PI * radius * ring.CostPerMeter);
             NoteBad = problem != null;
             if (problem == null) Tag(Money(2 * Math.PI * radius * ring.CostPerMeter), "Roundabout, " + Ft(radius * 2) + " across");

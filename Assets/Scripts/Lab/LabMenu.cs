@@ -154,7 +154,8 @@ namespace Traffic.Lab
             {
                 page = Page.Paused;
                 held.Clear();
-                StopDrawing();
+                // A road half drawn is still there on coming back to the game.
+                pen.LetGoOfTheRest();
             };
         }
 

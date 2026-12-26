@@ -444,8 +444,9 @@ namespace Traffic.Lab
             switch (item.Kind)
             {
                 case WheelKind.Tool:
+                    // A road half drawn is kept for when the road tool is taken up again: see RoadPen.Waiting.
                     pen.Tool = item.Index;
-                    StopDrawing();
+                    pen.LetGoOfTheRest();
                     break;
                 case WheelKind.Zone:
                     pen.Tool = RoadPen.Zone;
@@ -519,8 +520,9 @@ namespace Traffic.Lab
             switch (item.Kind)
             {
                 case DockKind.Tool:
+                    // A road half drawn is kept for when the road tool is taken up again: see RoadPen.Waiting.
                     pen.Tool = item.Index;
-                    StopDrawing();
+                    pen.LetGoOfTheRest();
                     break;
                 case DockKind.Undo:
                     Undo(undo, redo);
@@ -1328,7 +1330,7 @@ namespace Traffic.Lab
                         {
                             // With a building's card open it shuts that and no more: a road half drawn is still in hand.
                             if (pen.LotPicked) pen.Back();
-                            else if (pen.Busy || pen.Picked || pen.CountPicked >= 0) StopDrawing();
+                            else if (pen.Busy || pen.Picked || pen.CountPicked >= 0) pen.PutDown();
                             else OpenPause();
                         }
                         else if (e.keyCode == KeyCode.Z && (e.control || e.command)) Undo(undo, redo);

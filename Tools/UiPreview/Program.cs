@@ -501,6 +501,11 @@ internal static class PenScenes
         pen.Tool = RoadPen.Bulldoze;
         add("Bulldoze: the road that would go", pen, 3, 50, 0, 0, z);
 
+        pen = New("s2", -150, 0, 150, 0, 0, 0, 0, 90);
+        Click(pen, 0, 90, px);
+        pen.Tool = RoadPen.Bulldoze;
+        add("Bulldoze with a road half drawn: it waits at its pin", pen, -70, 2, 0, 40, z);
+
         pen = New("a2", -150, 30, 150, 30, -150, -40, 150, -40);
         Click(pen, -60, -110, px);
         add("Crossing two roads: a ring where each intersection will be", pen, 20, 100, 0, 0, z);

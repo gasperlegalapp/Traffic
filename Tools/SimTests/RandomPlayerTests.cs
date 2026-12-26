@@ -26,6 +26,12 @@ namespace Traffic.Tests
             return new Vec(x, y);
         }
 
+        /// <summary>Everything the pen knows about the road in hand.</summary>
+        private static object Hand(RoadPen pen)
+        {
+            return typeof(RoadPen).GetMethod("InHandNow", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(pen, null);
+        }
+
         private static string Cleared(RoadPen pen, string what)
         {
             pen.ClearMap();
@@ -46,7 +52,7 @@ namespace Traffic.Tests
             EditableMap town = Town(seed, 40);
             var pen = new RoadPen { Map = town, Type = RoadType.ById("s2"), Limited = true };
             string no;
-            int stretches = 0, after = 0, onBare = 0;
+            int stretches = 0, after = 0, onBare = 0, onAfter = 0;
             for (int road = 0; road < 25; road++)
             {
                 pen.Cancel();
@@ -77,6 +83,40 @@ namespace Traffic.Tests
                     }
                     Assert.IsTrue(pen.Busy, what);
                     Assert.AreEqual(laid, pen.Map.Serialize(), what);
+                    // Another tool used in the middle of the road, wherever it lands, and that undone: the road is in hand just as it was.
+                    object hand = Hand(pen);
+                    {
+                        int other = new[] { RoadPen.Bulldoze, RoadPen.Replace, RoadPen.Move, RoadPen.Lane }[rng.Next(4)];
+                        Vec at = rng.Next(2) == 0 ? p : pen.Map.Nodes[rng.Next(pen.Map.Nodes.Count)], to = P(at.X + rng.Next(-2, 3) * Sq, at.Y + rng.Next(-2, 3) * Sq);
+                        pen.Tool = other;
+                        pen.Hover(at, 0.6);
+                        bool used;
+                        if (pen.Press(at))
+                        {
+                            pen.Drag(to);
+                            pen.Hover(to, 0.6);
+                            used = pen.Release(out no);
+                        }
+                        else used = pen.Click(at, out no);
+                        if (other == RoadPen.Lane && pen.Picked && !used) used = pen.AddLane(out no);
+                        Assert.IsTrue(pen.Waiting && !pen.Busy, what);
+                        pen.Tool = RoadPen.Road;
+                        Assert.IsTrue(pen.Busy, what);
+                        // Drawn on from there, whatever has been done to the road it starts from.
+                        string usedText = pen.Map.Serialize();
+                        Vec on = P(p.X + rng.Next(-6, 7) * Sq, p.Y + rng.Next(-6, 7) * Sq);
+                        pen.Hover(on, 0.6);
+                        if (used && pen.Click(on, out no))
+                        {
+                            pen.Map.ToWorld();
+                            pen.ChangeTo(EditableMap.Parse(usedText, pen.Map), false);
+                            onAfter++;
+                        }
+                        if (used) pen.ChangeTo(EditableMap.Parse(laid, pen.Map), false);
+                        else Assert.AreEqual(laid, pen.Map.Serialize(), what);
+                        Assert.AreEqual(laid, pen.Map.Serialize(), what);
+                        if (pen.Shape == RoadPen.Straight) Assert.AreEqual(hand, Hand(pen), what + " tool " + other);
+                    }
                     // The map cleared under the road in hand: it can be drawn on, and all of that undone.
                     string bare = Cleared(pen, what);
                     Vec q = P(p.X + (c % 2 == 0 ? 6 : -6) * Sq, p.Y);
@@ -121,6 +161,7 @@ namespace Traffic.Tests
             }
             Assert.Greater(stretches, 10);
             Assert.Greater(onBare, stretches * 3 / 4);
+            Assert.Greater(onAfter, stretches / 6);
             Assert.Greater(after, 5);
         }
 
